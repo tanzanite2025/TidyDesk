@@ -1,6 +1,6 @@
 {
   "name": "tidydesk-mobile-android",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "private": true,
   "description": "Zero-coupling Android Capacitor shell for TidyDesk mobile companion",
   "scripts": {

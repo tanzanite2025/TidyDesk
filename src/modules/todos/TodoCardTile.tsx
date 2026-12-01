@@ -73,7 +73,7 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
       <div className={priorityMeta.stripeClass ? 'p-3 pl-3.5' : 'p-3'}>
         {/* Layer 1: Title, priority badge & summary */}
         <div className="flex items-start justify-between gap-2">
-          <div className="line-clamp-2 min-w-0 flex-1 text-[12px] font-bold leading-4 text-slate-100">
+          <div className="line-clamp-2 min-w-0 flex-1 text-[12px] font-bold leading-4 text-slate-800">
             {card.title}
           </div>
           {priorityMeta.showTileBadge && (
@@ -85,7 +85,7 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
             </span>
           )}
         </div>
-        <div className="mt-1.5 line-clamp-2 text-[10px] leading-4 text-slate-400">{summary}</div>
+        <div className="mt-1.5 line-clamp-2 text-[10px] leading-4 text-slate-500">{summary}</div>
 
         {/* Layer 2: Aspect-ratio locked media slots (max 2 previews; +N hint on slot #2) */}
         {previewItems.length > 0 && (
@@ -104,7 +104,7 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
               return (
                 <div
                   key={att.id}
-                  className={`relative w-full overflow-hidden rounded-lg border border-white/[0.08] bg-black/45 ${
+                  className={`relative w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100 ${
                     previewItems.length === 1
                       ? 'aspect-[16/10] max-h-[220px]'
                       : 'aspect-[4/3]'
@@ -125,14 +125,14 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
                       }`}
                     />
                   ) : (
-                    <div className="grid h-full w-full place-items-center text-slate-500">
+                    <div className="grid h-full w-full place-items-center text-slate-400">
                       {isVideo ? <Film size={16} /> : <ImageIcon size={16} />}
                     </div>
                   )}
 
                   {isCover && !isOverflowSlot && (
                     <span
-                      className="absolute left-1.5 top-1.5 inline-flex items-center gap-0.5 rounded bg-black/65 px-1 py-0.5 text-[9px] font-semibold text-sky-300 backdrop-blur-sm"
+                      className="absolute left-1.5 top-1.5 inline-flex items-center gap-0.5 rounded bg-white/90 px-1 py-0.5 text-[9px] font-semibold text-sky-600 shadow-sm backdrop-blur-sm"
                       title="看板封面"
                     >
                       <Star size={8} fill="currentColor" />
@@ -140,8 +140,8 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
                   )}
 
                   {isVideo && !isOverflowSlot && (
-                    <span className="absolute inset-0 grid place-items-center bg-black/25">
-                      <span className="grid h-6 w-6 place-items-center rounded-full bg-black/70 text-white">
+                    <span className="absolute inset-0 grid place-items-center bg-slate-900/15">
+                      <span className="grid h-6 w-6 place-items-center rounded-full bg-slate-900/75 text-white">
                         <Play size={11} fill="currentColor" />
                       </span>
                     </span>
@@ -149,13 +149,13 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
 
                   {isOverflowSlot && (
                     <div
-                      className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/75 text-white backdrop-blur-[1px]"
+                      className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/65 text-white backdrop-blur-[1px]"
                       title={`点击卡片查看全部 ${totalCount} 个多媒体附件`}
                     >
                       <span className="font-mono text-[13px] font-black tracking-tight">
                         +{extraCount}
                       </span>
-                      <span className="text-[9px] text-slate-300">点击查看</span>
+                      <span className="text-[9px] text-slate-200">点击查看</span>
                     </div>
                   )}
                 </div>
@@ -171,10 +171,10 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
               <div className="flex items-center gap-1.5">
                 {subtaskTotal > 0 && (
                   <span
-                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
                       subtaskCompleted === subtaskTotal
-                        ? 'bg-emerald-500/15 text-emerald-300'
-                        : 'bg-white/[0.06] text-slate-300'
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                        : 'bg-slate-100 text-slate-600'
                     }`}
                   >
                     <CheckSquare size={10} />
@@ -185,12 +185,12 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
                 )}
                 {commentCount > 0 && (
                   <span
-                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
                       unreadMentionCount > 0
-                        ? 'bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/35'
+                        ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-300'
                         : unreadCommentCount > 0
-                          ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/35'
-                          : 'bg-white/[0.06] text-slate-300'
+                          ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                          : 'bg-slate-100 text-slate-600'
                     }`}
                     title={
                       unreadMentionCount > 0
@@ -203,32 +203,32 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
                     <MessageSquare size={10} />
                     <span>{commentCount}</span>
                     {unreadMentionCount > 0 ? (
-                      <span className="font-sans text-[9px] font-black text-amber-300">@你</span>
+                      <span className="font-sans text-[9px] font-black text-amber-700">@你</span>
                     ) : unreadCommentCount > 0 ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
                     ) : null}
                   </span>
                 )}
                 {totalCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600">
                     {hasVideoPreview ? (
-                      <Film size={10} className="text-sky-300" />
+                      <Film size={10} className="text-sky-600" />
                     ) : (
-                      <ImageIcon size={10} className="text-sky-300" />
+                      <ImageIcon size={10} className="text-sky-600" />
                     )}
                     <span>{totalCount}</span>
                   </span>
                 )}
               </div>
               {extraCount > 0 && (
-                <span className="text-[9px] text-slate-500">共 {totalCount} 项附件</span>
+                <span className="text-[9px] text-slate-400">共 {totalCount} 项附件</span>
               )}
             </div>
             {subtaskTotal > 0 && (
-              <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200/80">
                 <div
                   className={`h-full transition-all ${
-                    subtaskPercent === 100 ? 'bg-emerald-400' : 'bg-sky-400'
+                    subtaskPercent === 100 ? 'bg-emerald-500' : 'bg-sky-500'
                   }`}
                   style={{ width: `${subtaskPercent}%` }}
                 />

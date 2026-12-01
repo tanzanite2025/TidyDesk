@@ -28,10 +28,9 @@ const STARTUP_RESTORE_STEP_MS: u64 = 120;
 
 static APP_EXITING: AtomicBool = AtomicBool::new(false);
 
-pub fn mark_app_exiting(app: &AppHandle) {
-    if APP_EXITING.swap(true, Ordering::SeqCst) {
-        return;
-    }
+/// Persist any debounced sticky window bounds and checkpoint all active SQLite WAL databases
+/// without flipping the irreversible `APP_EXITING` guard.
+pub fn flush_pending_bounds_and_checkpoint(app: &AppHandle) {
     let snapshot = {
         let runtime = app.state::<StickyRuntimeState>();
         runtime
@@ -40,28 +39,37 @@ pub fn mark_app_exiting(app: &AppHandle) {
             .map(|guard| guard.pending_bounds.clone())
             .unwrap_or_default()
     };
-    if snapshot.is_empty() {
-        return;
-    }
-    let (monitors, primary) = available_work_areas(app);
-    let _ = with_sticky_notes_store_lock(app, || {
-        let mut stickies = read_sticky_notes_unlocked(app)?;
-        let mut changed = false;
-        for record in &mut stickies {
-            if let Some(pending) = snapshot.get(&record.note_id) {
-                let safe = clamp_sticky_bounds_for_monitors(*pending, &monitors, primary);
-                if record.bounds != safe {
-                    record.bounds = safe;
-                    record.updated_at = crate::timestamp_string();
-                    changed = true;
+    if !snapshot.is_empty() {
+        let (monitors, primary) = available_work_areas(app);
+        let _ = with_sticky_notes_store_lock(app, || {
+            let mut stickies = read_sticky_notes_unlocked(app)?;
+            let mut changed = false;
+            for record in &mut stickies {
+                if let Some(pending) = snapshot.get(&record.note_id) {
+                    let safe = clamp_sticky_bounds_for_monitors(*pending, &monitors, primary);
+                    if record.bounds != safe {
+                        record.bounds = safe;
+                        record.updated_at = crate::timestamp_string();
+                        changed = true;
+                    }
                 }
             }
-        }
-        if changed {
-            write_sticky_notes_unlocked(app, &stickies)?;
-        }
-        Ok(())
-    });
+            if changed {
+                write_sticky_notes_unlocked(app, &stickies)?;
+            }
+            Ok(())
+        });
+    }
+    if let Err(err) = crate::local_db::checkpoint_all_active_dbs(app) {
+        eprintln!("[TIDYDESK] Failed to checkpoint SQLite WAL on flush: {err}");
+    }
+}
+
+pub fn mark_app_exiting(app: &AppHandle) {
+    if APP_EXITING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    flush_pending_bounds_and_checkpoint(app);
 }
 
 #[derive(Default)]

@@ -5,6 +5,7 @@ import type { QuickNote, StickyNoteColor, StickyNoteRecord } from '../../types/q
 import {
   appendChecklistLine,
   copyText,
+  draftScopeFromSession,
   formatTimeLabel,
   parseChecklistItems,
   parseStickyLocalDraft,
@@ -24,32 +25,32 @@ interface StickyTheme {
 
 const STICKY_THEMES: Record<StickyNoteColor, StickyTheme> = {
   amber: {
-    shell: 'border-amber-300/30 bg-[#251f12] text-amber-50',
-    header: 'border-amber-300/15 bg-[#312817]',
-    footer: 'border-amber-300/15 bg-[#2c2415]',
+    shell: 'border-amber-300 bg-[#fef9e7] text-slate-800',
+    header: 'border-amber-200/80 bg-[#fcf3cf]',
+    footer: 'border-amber-200/80 bg-[#fcf3cf]/80',
     dot: 'bg-amber-400',
-    accentText: 'text-amber-200/70'
+    accentText: 'text-amber-700/80'
   },
   slate: {
-    shell: 'border-white/[0.14] bg-[#151824] text-slate-100',
-    header: 'border-white/[0.08] bg-[#1b1f2e]',
-    footer: 'border-white/[0.08] bg-[#181c29]',
+    shell: 'border-slate-300 bg-white text-slate-800',
+    header: 'border-slate-200 bg-slate-50',
+    footer: 'border-slate-200 bg-slate-50/90',
     dot: 'bg-slate-400',
-    accentText: 'text-slate-400'
+    accentText: 'text-slate-500'
   },
   sky: {
-    shell: 'border-sky-300/30 bg-[#111e2e] text-sky-50',
-    header: 'border-sky-300/15 bg-[#16283b]',
-    footer: 'border-sky-300/15 bg-[#142334]',
-    dot: 'bg-sky-400',
-    accentText: 'text-sky-200/70'
+    shell: 'border-sky-300 bg-[#eff8ff] text-slate-800',
+    header: 'border-sky-200/80 bg-[#e0f2fe]',
+    footer: 'border-sky-200/80 bg-[#e0f2fe]/80',
+    dot: 'bg-sky-500',
+    accentText: 'text-sky-700/80'
   },
   mint: {
-    shell: 'border-emerald-300/30 bg-[#11231d] text-emerald-50',
-    header: 'border-emerald-300/15 bg-[#162e26]',
-    footer: 'border-emerald-300/15 bg-[#142821]',
-    dot: 'bg-emerald-400',
-    accentText: 'text-emerald-200/70'
+    shell: 'border-emerald-300 bg-[#ecfdf5] text-slate-800',
+    header: 'border-emerald-200/80 bg-[#d1fae5]',
+    footer: 'border-emerald-200/80 bg-[#d1fae5]/80',
+    dot: 'bg-emerald-500',
+    accentText: 'text-emerald-700/80'
   }
 };
 
@@ -245,7 +246,7 @@ export const StickyNoteApp: React.FC = () => {
         ]);
         if (disposed) return;
 
-        draftScopeRef.current = `${sessionSnap.activeUserId || 'local'}:${sessionSnap.workspaceId || 'default'}`;
+        draftScopeRef.current = draftScopeFromSession(sessionSnap);
         const targetNote = notesState.notes.find(item => item.id === noteId);
         if (!targetNote) {
           clearLocalDraft();
@@ -331,18 +332,33 @@ export const StickyNoteApp: React.FC = () => {
     const handleBlur = () => {
       void flushSave();
     };
+    const handleVisibility = () => {
+      if (document.hidden) {
+        void flushSave();
+      }
+    };
+    const unsubscribePrepareUpdate = nativeClient.updates.onPrepareForUpdate?.(payload => {
+      void flushSave().finally(() => {
+        if (payload?.requestId) {
+          void nativeClient.updates.ackPrepareForUpdate?.(payload.requestId);
+        }
+      });
+    });
     window.addEventListener('blur', handleBlur);
     window.addEventListener('beforeunload', handleBlur);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       disposed = true;
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('beforeunload', handleBlur);
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
       unsubscribeNotes?.();
       unsubscribeStickies?.();
+      unsubscribePrepareUpdate?.();
     };
   }, [applyRemoteNote, clearLocalDraft, flushSave, noteId, scheduleAutoSave]);
 
@@ -486,13 +502,13 @@ export const StickyNoteApp: React.FC = () => {
                 title={`切换为${option.label}`}
                 className={`h-3 w-3 rounded-full transition-transform ${optionDot} ${
                   isSelected
-                    ? 'scale-110 ring-2 ring-white/75 ring-offset-1 ring-offset-transparent'
-                    : 'opacity-55 hover:opacity-95'
+                    ? 'scale-110 ring-2 ring-slate-700/50 ring-offset-1 ring-offset-transparent'
+                    : 'opacity-65 hover:opacity-100'
                 }`}
               />
             );
           })}
-          <span className={`ml-1.5 truncate text-[10px] ${theme.accentText}`}>{statusText}</span>
+          <span className={`ml-1.5 truncate text-[10px] font-medium ${theme.accentText}`}>{statusText}</span>
         </div>
 
         <div
@@ -505,8 +521,8 @@ export const StickyNoteApp: React.FC = () => {
             title={alwaysOnTop ? '取消总在最前' : '总在最前（图钉）'}
             className={`rounded-md p-1.5 transition-colors ${
               alwaysOnTop
-                ? 'bg-amber-400/25 text-amber-200'
-                : 'text-slate-400 hover:bg-white/[0.08] hover:text-slate-100'
+                ? 'bg-amber-200/70 text-amber-800'
+                : 'text-slate-500 hover:bg-black/[0.06] hover:text-slate-800'
             }`}
           >
             <Pin size={13} className={alwaysOnTop ? 'fill-current' : ''} />
@@ -515,15 +531,15 @@ export const StickyNoteApp: React.FC = () => {
             type="button"
             onClick={() => void handleCopy()}
             title="复制全文"
-            className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-100"
+            className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-black/[0.06] hover:text-slate-800"
           >
-            {copied ? <Check size={13} className="text-emerald-300" /> : <Copy size={13} />}
+            {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
           </button>
           <button
             type="button"
             onClick={() => void handleUnpin()}
             title="从桌面收起（保留快捷记录）"
-            className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+            className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-rose-100 hover:text-rose-600"
           >
             <X size={13} />
           </button>
@@ -532,7 +548,7 @@ export const StickyNoteApp: React.FC = () => {
 
       {/* 默认可编辑主区 */}
       {isLoading ? (
-        <div className="grid flex-1 place-items-center text-[12px] text-slate-400">
+        <div className="grid flex-1 place-items-center text-[12px] text-slate-500">
           <div className="flex items-center gap-2">
             <Loader2 size={14} className="animate-spin" />
             正在打开桌面便签...
@@ -546,7 +562,7 @@ export const StickyNoteApp: React.FC = () => {
             onChange={event => handleTitleChange(event.target.value)}
             onBlur={() => void flushSave()}
             placeholder="便签标题..."
-            className="w-full min-w-0 shrink-0 rounded-lg bg-transparent px-1.5 py-1 text-[14px] font-bold tracking-tight outline-none placeholder:text-white/30 focus:bg-black/15"
+            className="w-full min-w-0 shrink-0 rounded-lg bg-transparent px-1.5 py-1 text-[14px] font-bold tracking-tight text-slate-900 outline-none placeholder:text-slate-400 focus:bg-black/[0.04]"
           />
           <textarea
             ref={contentInputRef}
@@ -554,25 +570,25 @@ export const StickyNoteApp: React.FC = () => {
             onChange={event => handleContentChange(event.target.value)}
             onBlur={() => void flushSave()}
             placeholder="直接在桌面便签输入内容，支持 - [ ] 清单项，自动实时保存..."
-            className="min-h-0 w-full min-w-0 flex-1 resize-none rounded-lg bg-transparent px-1.5 py-1 text-[12.5px] leading-6 outline-none placeholder:text-white/30 focus:bg-black/15"
+            className="min-h-0 w-full min-w-0 flex-1 resize-none rounded-lg bg-transparent px-1.5 py-1 text-[12.5px] leading-6 text-slate-800 outline-none placeholder:text-slate-400 focus:bg-black/[0.04]"
           />
           {checklistItems.length > 0 && (
-            <div className="max-h-24 shrink-0 space-y-1 overflow-y-auto rounded-lg border border-white/[0.08] bg-black/20 p-2">
+            <div className="max-h-24 shrink-0 space-y-1 overflow-y-auto rounded-lg border border-black/[0.08] bg-white/60 p-2">
               {checklistItems.map(item => (
                 <button
                   key={item.lineIndex}
                   type="button"
                   onClick={() => handleToggleChecklist(item.lineIndex)}
-                  className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11px] hover:bg-white/[0.06]"
+                  className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11px] hover:bg-black/[0.04]"
                 >
                   {item.checked ? (
-                    <CheckSquare size={12} className="shrink-0 text-emerald-300" />
+                    <CheckSquare size={12} className="shrink-0 text-emerald-600" />
                   ) : (
-                    <Square size={12} className="shrink-0 text-white/50" />
+                    <Square size={12} className="shrink-0 text-slate-400" />
                   )}
                   <span
                     className={`truncate ${
-                      item.checked ? 'text-white/40 line-through' : 'text-white/85'
+                      item.checked ? 'text-slate-400 line-through' : 'text-slate-700'
                     }`}
                   >
                     {item.text || '（空清单项）'}
@@ -582,7 +598,7 @@ export const StickyNoteApp: React.FC = () => {
             </div>
           )}
           {error && (
-            <div className="shrink-0 rounded-md bg-rose-500/15 px-2 py-1 text-[11px] text-rose-200">
+            <div className="shrink-0 rounded-md bg-rose-100 px-2 py-1 text-[11px] text-rose-700">
               {error}
             </div>
           )}
@@ -596,7 +612,7 @@ export const StickyNoteApp: React.FC = () => {
         <button
           type="button"
           onClick={handleInsertChecklist}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-white/70 hover:bg-white/[0.08] hover:text-white"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium text-slate-600 hover:bg-black/[0.06] hover:text-slate-900"
           title="插入可勾选清单项 (- [ ])"
         >
           <ListChecks size={12} />
@@ -606,13 +622,13 @@ export const StickyNoteApp: React.FC = () => {
           type="button"
           onClick={() => void handleConvertToTodo()}
           disabled={!draftTitle.trim() && !draftContent.trim()}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-white/70 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-1 font-medium text-slate-600 hover:bg-black/[0.06] hover:text-slate-900 disabled:opacity-40"
           title="复制一份到待办看板"
         >
           {convertedTodo ? (
             <>
-              <Check size={12} className="text-emerald-300" />
-              <span className="text-emerald-200">已转待办</span>
+              <Check size={12} className="text-emerald-600" />
+              <span className="text-emerald-700">已转待办</span>
             </>
           ) : (
             <>

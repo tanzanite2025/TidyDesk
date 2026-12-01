@@ -271,12 +271,12 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
   };
 
   return (
-    <section className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
+    <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
       <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
-          <MessageSquare size={13} className="text-sky-400" />
+        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-800">
+          <MessageSquare size={13} className="text-sky-600" />
           <span>协作评论</span>
-          <span className="rounded-full bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+          <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
             {comments.length}
           </span>
         </div>
@@ -285,7 +285,7 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
           disabled={isLoading}
           onClick={() => void loadComments()}
           title="刷新评论"
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] text-slate-400 hover:bg-white/[0.07] hover:text-slate-200 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-50"
         >
           <RefreshCw size={11} className={isLoading ? 'animate-spin' : ''} />
           刷新
@@ -293,12 +293,12 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
       </div>
 
       {sectionError && (
-        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700">
           <span className="min-w-0 flex-1 break-words">{sectionError}</span>
           <button
             type="button"
             onClick={() => setSectionError(null)}
-            className="rounded p-0.5 text-rose-300 hover:bg-rose-400/20"
+            className="rounded p-0.5 text-rose-500 hover:bg-rose-100"
             title="关闭错误提示"
           >
             <X size={12} />
@@ -314,7 +314,7 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
             <span>正在加载评论...</span>
           </div>
         ) : comments.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-white/[0.08] py-4 text-center text-[11px] text-slate-500">
+          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 py-4 text-center text-[11px] text-slate-500">
             暂无评论，输入内容并按 Ctrl+Enter 发送
             {members.length > 0 ? '，输入 @ 可提及工作区成员' : ''}
           </div>
@@ -326,14 +326,14 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
             return (
               <div
                 key={cmt.id}
-                className="group rounded-lg border border-white/[0.06] bg-white/[0.025] px-2.5 py-2"
+                className="group rounded-lg border border-slate-200/90 bg-slate-50/80 px-2.5 py-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-sky-500/20 text-[10px] font-bold text-sky-200">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-sky-100 text-[10px] font-bold text-sky-700">
                       {initialsOf(cmt.authorName)}
                     </span>
-                    <span className="truncate text-[11px] font-semibold text-slate-200">
+                    <span className="truncate text-[11px] font-semibold text-slate-800">
                       {cmt.authorName}
                     </span>
                     <span className="text-[10px] text-slate-500">
@@ -347,7 +347,7 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
                         setReplyTo(cmt);
                         inputRef.current?.focus();
                       }}
-                      className="rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-white/[0.08] hover:text-sky-200"
+                      className="rounded px-1.5 py-0.5 text-[10px] text-slate-500 hover:bg-slate-200/70 hover:text-sky-700"
                     >
                       回复
                     </button>
@@ -358,7 +358,7 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
                             type="button"
                             disabled={deletingId === cmt.id}
                             onClick={() => void handleDeleteComment(cmt.id)}
-                            className="rounded bg-rose-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/35 disabled:opacity-50"
+                            className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
                           >
                             {deletingId === cmt.id ? '删除中' : '确认删除'}
                           </button>
@@ -366,7 +366,7 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
                             type="button"
                             disabled={deletingId === cmt.id}
                             onClick={() => setPendingDeleteId(null)}
-                            className="rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-white/[0.08]"
+                            className="rounded px-1.5 py-0.5 text-[10px] text-slate-500 hover:bg-slate-200/70"
                           >
                             取消
                           </button>
@@ -376,7 +376,7 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
                           type="button"
                           onClick={() => setPendingDeleteId(cmt.id)}
                           title="删除评论"
-                          className="rounded p-1 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300"
+                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                         >
                           <Trash2 size={11} />
                         </button>
@@ -385,8 +385,8 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
                 </div>
 
                 {cmt.parentId && (
-                  <div className="mt-1.5 flex items-center gap-1 rounded border-l-2 border-sky-400/50 bg-white/[0.03] px-2 py-1 text-[10px] text-slate-400">
-                    <CornerDownRight size={10} className="shrink-0 text-sky-400" />
+                  <div className="mt-1.5 flex items-center gap-1 rounded border-l-2 border-sky-500 bg-white px-2 py-1 text-[10px] text-slate-500">
+                    <CornerDownRight size={10} className="shrink-0 text-sky-600" />
                     <span className="truncate">
                       {parentCmt
                         ? `回复 ${parentCmt.authorName}: ${parentCmt.body}`
@@ -395,12 +395,12 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
                   </div>
                 )}
 
-                <div className="mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-slate-200">
+                <div className="mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-slate-700">
                   {segments.map((seg, idx) =>
                     seg.kind === 'mention' ? (
                       <span
                         key={`${cmt.id}-seg-${idx}`}
-                        className="mx-0.5 inline-block rounded bg-sky-500/20 px-1 py-0.2 font-semibold text-sky-200"
+                        className="mx-0.5 inline-block rounded bg-sky-100 px-1 py-0.2 font-semibold text-sky-700"
                       >
                         {seg.text}
                       </span>
@@ -416,16 +416,16 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
       </div>
 
       {/* Composer */}
-      <div className="relative mt-2.5 border-t border-white/[0.06] pt-2.5">
+      <div className="relative mt-2.5 border-t border-slate-200 pt-2.5">
         {replyTo && (
-          <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-sky-400/25 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-200">
+          <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] text-sky-700">
             <span className="truncate">
               正在回复 {replyTo.authorName}: {replyTo.body}
             </span>
             <button
               type="button"
               onClick={() => setReplyTo(null)}
-              className="rounded p-0.5 hover:bg-sky-400/20"
+              className="rounded p-0.5 hover:bg-sky-100"
               title="取消回复"
             >
               <X size={11} />
@@ -434,7 +434,7 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
         )}
 
         {filteredMembers.length > 0 && mentionRange && (
-          <div className="mb-1.5 overflow-hidden rounded-lg border border-sky-400/30 bg-[#121622] shadow-lg">
+          <div className="mb-1.5 overflow-hidden rounded-lg border border-sky-300 bg-white shadow-lg">
             {filteredMembers.map((member, idx) => (
               <button
                 key={member.userId}
@@ -445,8 +445,8 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
                 }}
                 className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] ${
                   idx === mentionActiveIdx
-                    ? 'bg-sky-500/25 text-sky-100'
-                    : 'text-slate-300 hover:bg-white/[0.06]'
+                    ? 'bg-sky-50 text-sky-800'
+                    : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
                 <span className="truncate font-semibold">{member.displayName}</span>
@@ -469,20 +469,20 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
                 ? '写下讨论或进度备注... 输入 @ 可提及成员 (Ctrl+Enter 发送)'
                 : '写下讨论或进度备注... (Ctrl+Enter 发送)'
             }
-            className="w-full resize-none rounded-lg border border-white/[0.08] bg-black/30 px-2.5 py-2 text-[12px] text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none"
+            className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[12px] text-slate-900 placeholder:text-slate-400 focus:border-sky-400 focus:bg-white focus:outline-none"
           />
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] text-slate-500">
               Ctrl+Enter 快速发送
               {draft.length > 3500 && (
-                <span className="ml-2 font-mono text-amber-300">{draft.length}/4000</span>
+                <span className="ml-2 font-mono text-amber-600">{draft.length}/4000</span>
               )}
             </span>
             <button
               type="button"
               disabled={!draft.trim() || isSubmitting}
               onClick={() => void handleSubmitComment()}
-              className="inline-flex items-center gap-1 rounded-lg bg-sky-500/25 px-3 py-1 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/35 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isSubmitting ? <Loader2 size={11} className="animate-spin" /> : <Send size={11} />}
               发送评论

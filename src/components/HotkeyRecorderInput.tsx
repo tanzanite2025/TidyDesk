@@ -65,8 +65,8 @@ export const HotkeyRecorderInput: React.FC<HotkeyRecorderInputProps> = ({
         onKeyDown={handleKeyDown}
         className={`min-w-40 rounded-lg border px-3 py-2 text-left text-[12px] transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
           isRecording
-            ? 'border-sky-400/60 bg-sky-500/10 text-sky-100'
-            : 'border-white/[0.08] bg-slate-950/45 text-slate-100 hover:border-white/[0.18]'
+            ? 'border-sky-500 bg-sky-50 text-sky-700 ring-2 ring-sky-200'
+            : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300'
         }`}
       >
         {isRecording ? '请按新的组合键' : displayValue || value || '未设置'}
@@ -75,7 +75,7 @@ export const HotkeyRecorderInput: React.FC<HotkeyRecorderInputProps> = ({
         type="button"
         disabled={disabled || !value}
         onClick={() => onChange(null)}
-        className="rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
       >
         清空
       </button>

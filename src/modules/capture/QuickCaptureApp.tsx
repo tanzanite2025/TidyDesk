@@ -15,7 +15,7 @@ export const QuickCaptureApp: React.FC = () => {
 
   return (
     <div
-      className="flex h-screen w-full select-none flex-col overflow-hidden rounded-xl border border-white/[0.12] bg-[#11131c] text-slate-100 shadow-2xl"
+      className="flex h-screen w-full select-none flex-col overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6fb] text-slate-800 shadow-2xl"
       onKeyDown={event => {
         if (event.key === 'Escape') {
           close();
@@ -23,19 +23,19 @@ export const QuickCaptureApp: React.FC = () => {
       }}
     >
       <div
-        className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5"
+        className="flex items-center justify-between border-b border-slate-200/90 bg-white px-5 py-3.5"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         <div
           className="flex min-w-0 items-center gap-2.5"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sky-400/15 text-sky-100">
+          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-amber-200 bg-amber-50 text-amber-600">
             <NotebookPen size={16} />
           </div>
           <div className="min-w-0">
-            <div className="truncate text-[13px] font-black tracking-tight">快捷记录</div>
-            <div className="text-[9px] uppercase tracking-[0.2em] text-slate-500">
+            <div className="truncate text-[13px] font-black tracking-tight text-slate-900">快捷记录</div>
+            <div className="text-[9px] font-semibold uppercase tracking-[0.2em] text-slate-400">
               Quick notes & scratchpad
             </div>
           </div>
@@ -43,16 +43,15 @@ export const QuickCaptureApp: React.FC = () => {
         <button
           type="button"
           onClick={close}
-          data-testid="capture-close"
-          className="rounded-md p-2 text-slate-500 hover:bg-rose-500/15 hover:text-rose-200"
-          title="关闭快捷记录（Esc）"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+          title="关闭快捷记录"
         >
-          <X size={14} />
+          <X size={16} />
         </button>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 md:overflow-hidden md:p-5">
+      <div className="flex min-h-0 flex-1 p-4">
         <QuickNotesPanel />
       </div>
     </div>

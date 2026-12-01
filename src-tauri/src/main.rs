@@ -88,8 +88,8 @@ use tool_windows::{
     close_todo_window, open_todo_window, todos_consume_pending_focus_card, TodoFocusCardState,
 };
 use updates::{
-    updates_cancel_download, updates_check, updates_download, updates_get_metadata,
-    updates_get_state, updates_install, UpdaterSessionState,
+    updates_ack_prepare_for_update, updates_cancel_download, updates_check, updates_download,
+    updates_get_metadata, updates_get_state, updates_install, UpdaterSessionState,
 };
 
 #[cfg(any(debug_assertions, feature = "e2e-tests"))]
@@ -118,6 +118,7 @@ macro_rules! tidydesk_generate_handler {
             updates_download,
             updates_cancel_download,
             updates_install,
+            updates_ack_prepare_for_update,
             todos_read_state,
             todos_get_counts,
             todos_create_card,
@@ -208,6 +209,7 @@ macro_rules! tidydesk_generate_handler {
             updates_download,
             updates_cancel_download,
             updates_install,
+            updates_ack_prepare_for_update,
             todos_read_state,
             todos_get_counts,
             todos_create_card,

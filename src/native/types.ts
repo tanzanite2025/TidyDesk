@@ -159,6 +159,10 @@ export interface NativeStickersClient {
   onUpdated: (callback: (payload: StickerUpdatedPayload) => void) => (() => void) | undefined;
 }
 
+export interface PrepareForUpdatePayload {
+  requestId: number;
+}
+
 export interface NativeUpdatesClient {
   getMetadata: () => Promise<UpdateMetadata>;
   getState: () => Promise<UpdateSnapshot>;
@@ -167,6 +171,10 @@ export interface NativeUpdatesClient {
   cancelDownload?: () => Promise<UpdateSnapshot>;
   install: () => Promise<UpdateSnapshot>;
   onChange: (callback: (payload: UpdateSnapshot) => void) => (() => void) | undefined;
+  onPrepareForUpdate?: (
+    callback: (payload: PrepareForUpdatePayload) => void
+  ) => (() => void) | undefined;
+  ackPrepareForUpdate?: (requestId: number) => Promise<void>;
 }
 
 export interface NativeEventsClient {

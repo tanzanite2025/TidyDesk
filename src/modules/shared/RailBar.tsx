@@ -25,7 +25,7 @@ function isUpdateHighlight(snapshot: UpdateSnapshot | null): boolean {
 }
 
 /**
- * Compact 102x126 always-on-top floating launcher dock with a 24px top grip bar and 2x2 grid.
+ * Compact 114x140 light-mode always-on-top floating launcher dock with semantic color accents.
  */
 export const RailBar: React.FC = () => {
   const [activeModule, setActiveModule] = useState<RailModule>(null);
@@ -132,6 +132,8 @@ export const RailBar: React.FC = () => {
     title: string;
     action: WindowAction;
     icon: React.ReactNode;
+    accentIdle: string;
+    accentActive: string;
     badge?: string;
     commentBadge?: string;
     hasMention?: boolean;
@@ -141,7 +143,9 @@ export const RailBar: React.FC = () => {
       id: 'todos',
       title: todoTitle,
       action: 'open-todos',
-      icon: <ListTodo size={18} strokeWidth={1.9} />,
+      icon: <ListTodo size={20} strokeWidth={2} />,
+      accentIdle: 'border-sky-300/80 bg-sky-50/75 text-sky-600 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-700',
+      accentActive: 'border-sky-500 bg-sky-100 text-sky-700 ring-2 ring-sky-200/80',
       badge: formatBadge(todoCounts.open),
       commentBadge: unreadCommentBadge,
       hasMention: hasUnreadMentions
@@ -150,43 +154,47 @@ export const RailBar: React.FC = () => {
       id: 'capture',
       title: '快捷记录',
       action: 'open-capture',
-      icon: <PencilLine size={18} strokeWidth={1.9} />
+      icon: <PencilLine size={20} strokeWidth={2} />,
+      accentIdle: 'border-amber-300/80 bg-amber-50/75 text-amber-600 hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700',
+      accentActive: 'border-amber-500 bg-amber-100 text-amber-700 ring-2 ring-amber-200/80'
     },
     {
       id: 'screenshot',
       title: '截图贴纸',
       action: 'start-screenshot',
-      icon: <Scissors size={18} strokeWidth={1.9} />
+      icon: <Scissors size={20} strokeWidth={2} />,
+      accentIdle: 'border-emerald-300/80 bg-emerald-50/75 text-emerald-600 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700',
+      accentActive: 'border-emerald-500 bg-emerald-100 text-emerald-700 ring-2 ring-emerald-200/80'
     },
     {
       id: 'settings',
       title: hasPendingUpdate ? '系统设置（有新版本可用）' : '系统设置',
       action: 'open-settings',
-      icon: <Settings size={17} strokeWidth={1.9} />,
+      icon: <Settings size={19} strokeWidth={2} />,
+      accentIdle: 'border-violet-300/80 bg-violet-50/75 text-violet-600 hover:border-violet-400 hover:bg-violet-50 hover:text-violet-700',
+      accentActive: 'border-violet-500 bg-violet-100 text-violet-700 ring-2 ring-violet-200/80',
       hasUpdateDot: hasPendingUpdate
     }
   ];
 
   return (
     <div
-      className="flex h-screen w-full select-none flex-col overflow-hidden rounded-[18px] border border-white/[0.14] bg-[#11131c]/95 text-slate-100"
+      className="flex h-screen w-full select-none flex-col overflow-hidden rounded-[20px] border border-slate-300/90 bg-white/[0.96] text-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.12)]"
       style={{
         WebkitAppRegion: 'drag',
-        WebkitMaskImage: '-webkit-radial-gradient(white, white)',
-        boxShadow:
-          'inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 -1px 0 rgba(0, 0, 0, 0.45)'
+        WebkitMaskImage: '-webkit-radial-gradient(white, white)'
       } as React.CSSProperties}
     >
       <div
         title="按住拖动悬浮把手位置"
         data-testid="handle-drag-bar"
-        className="group/drag flex h-6 w-full shrink-0 cursor-grab items-center justify-center border-b border-white/[0.07] bg-white/[0.03] transition-colors hover:bg-white/[0.06] active:cursor-grabbing"
+        className="flex h-[26px] w-full shrink-0 items-center justify-center border-b border-slate-200/90 bg-slate-100/90"
       >
-        <span className="h-1 w-7 rounded-full bg-slate-400/45 transition-all duration-150 group-hover/drag:w-9 group-hover/drag:bg-sky-300/80" />
+        <span className="h-1 w-8 rounded-full bg-slate-300" />
       </div>
 
       <div
-        className="grid flex-1 grid-cols-2 gap-1.5 p-[7px]"
+        className="grid flex-1 grid-cols-2 gap-2 p-2"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         {items.map(item => {
@@ -197,23 +205,21 @@ export const RailBar: React.FC = () => {
               type="button"
               onClick={() => openModule(item.action)}
               data-testid={`rail-${item.id}`}
-              className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border transition-all duration-150 active:scale-[0.95] ${
-                isActive
-                  ? 'border-sky-300/45 bg-sky-400/20 text-sky-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                  : 'border-white/[0.09] bg-white/[0.05] text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-sky-300/35 hover:bg-white/[0.11] hover:text-white'
+              className={`relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-all duration-150 active:scale-[0.95] ${
+                isActive ? item.accentActive : item.accentIdle
               }`}
               title={item.title}
             >
               {item.icon}
               {item.badge && (
-                <span className="pointer-events-none absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-black leading-4 text-white shadow">
+                <span className="pointer-events-none absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-black leading-4 text-white shadow-sm ring-2 ring-white">
                   {item.badge}
                 </span>
               )}
               {item.hasUpdateDot && (
                 <span
                   aria-label="有新版本"
-                  className="pointer-events-none absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-400 shadow"
+                  className="pointer-events-none absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white"
                 />
               )}
               {item.commentBadge && (
@@ -227,7 +233,7 @@ export const RailBar: React.FC = () => {
                       void nativeClient.toolWindows.openTodo(targetCardId);
                     }
                   }}
-                  className={`absolute -bottom-1 -left-1 grid min-h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-black leading-4 shadow ${
+                  className={`absolute -bottom-1 -left-1 grid min-h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-black leading-4 shadow-sm ring-2 ring-white ${
                     item.hasMention
                       ? 'animate-pulse bg-amber-400 text-slate-950'
                       : 'bg-sky-500 text-white'

@@ -109,7 +109,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, variant =
       className={
         isWindow
           ? 'relative flex h-screen w-screen flex-col overflow-hidden bg-transparent'
-          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-sm'
       }
     >
       {showHotkeySettings && (
@@ -121,16 +121,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, variant =
       <div
         className={
           isWindow
-            ? 'flex h-full w-full flex-col overflow-hidden rounded-xl border border-white/[0.12] bg-[#11131c] shadow-2xl'
-            : 'flex max-h-[90vh] w-[480px] flex-col overflow-hidden rounded-xl border border-white/[0.12] bg-[#11131c] shadow-2xl'
+            ? 'flex h-full w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6fb] text-slate-800 shadow-2xl'
+            : 'flex max-h-[90vh] w-[480px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6fb] text-slate-800 shadow-2xl'
         }
       >
         <div
-          className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-6 py-4"
+          className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6 py-4"
           style={isWindow ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}
         >
           <div style={isWindow ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined}>
-            <h2 className="text-[16px] font-bold text-slate-100">设置</h2>
+            <h2 className="text-[16px] font-bold text-slate-900">设置</h2>
             <p className="mt-0.5 text-[11px] text-slate-500">应用设置和更新</p>
           </div>
           <button
@@ -138,7 +138,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, variant =
             onClick={onClose}
             data-testid="settings-close"
             style={isWindow ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined}
-            className="rounded-md p-2 text-slate-500 hover:bg-white/[0.08] hover:text-slate-100"
+            className="rounded-md p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             <X size={16} />
           </button>

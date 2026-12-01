@@ -230,6 +230,17 @@ pub fn checkpoint_workspace_db_if_exists(db_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Checkpoint both the pure-local DB and active workspace DB (when distinct) back to disk.
+pub fn checkpoint_all_active_dbs(app: &AppHandle) -> Result<(), String> {
+    let local_db = local_workspace_db_path(app)?;
+    checkpoint_workspace_db_if_exists(&local_db)?;
+    let active_db = workspace_db_path(app)?;
+    if active_db != local_db {
+        checkpoint_workspace_db_if_exists(&active_db)?;
+    }
+    Ok(())
+}
+
 /// Remove `-wal` and `-shm` sidecars around a replaced `.db` file after snapshot restore.
 pub fn remove_sqlite_sidecar_files(db_path: &Path) -> Result<(), String> {
     for suffix in ["-wal", "-shm"] {

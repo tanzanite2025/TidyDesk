@@ -145,10 +145,10 @@ export const MobileQuickNotesView: React.FC = () => {
     <div className="flex flex-1 flex-col overflow-y-auto p-4 pb-20">
       <form
         onSubmit={event => void handleSave(event)}
-        className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#161925] p-3.5"
+        className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[12px] font-bold text-slate-100">
+          <span className="text-[12px] font-bold text-slate-900">
             {selectedId ? '编辑记录' : '新建云端速记'}
           </span>
           <div className="flex items-center gap-1.5">
@@ -156,7 +156,9 @@ export const MobileQuickNotesView: React.FC = () => {
               type="button"
               onClick={() => setPinned(v => !v)}
               className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
-                pinned ? 'bg-amber-400/20 text-amber-200' : 'bg-white/[0.05] text-slate-400'
+                pinned
+                  ? 'border border-amber-200 bg-amber-50 text-amber-700'
+                  : 'border border-slate-200 bg-slate-50 text-slate-500'
               }`}
             >
               <Pin size={12} className="mr-1 inline" />
@@ -166,7 +168,9 @@ export const MobileQuickNotesView: React.FC = () => {
               type="button"
               onClick={() => setFavorite(v => !v)}
               className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
-                favorite ? 'bg-fuchsia-400/20 text-fuchsia-200' : 'bg-white/[0.05] text-slate-400'
+                favorite
+                  ? 'border border-fuchsia-200 bg-fuchsia-50 text-fuchsia-700'
+                  : 'border border-slate-200 bg-slate-50 text-slate-500'
               }`}
             >
               <Star size={12} className="mr-1 inline" />
@@ -178,21 +182,21 @@ export const MobileQuickNotesView: React.FC = () => {
           value={title}
           onChange={event => setTitle(event.target.value)}
           placeholder="标题（留空取首行）..."
-          className="h-9 w-full rounded-xl border border-white/[0.08] bg-white/[0.05] px-3 text-[13px] text-slate-100 outline-none placeholder:text-slate-500"
+          className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-[13px] text-slate-900 outline-none placeholder:text-slate-400 focus:border-sky-400 focus:bg-white"
         />
         <textarea
           value={content}
           onChange={event => setContent(event.target.value)}
           rows={3}
           placeholder="记录灵感、片段、备忘，实时同步至桌面端..."
-          className="w-full resize-y rounded-xl border border-white/[0.08] bg-white/[0.045] p-3 text-[12px] leading-5 text-slate-100 outline-none placeholder:text-slate-500"
+          className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 p-3 text-[12px] leading-5 text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400 focus:bg-white"
         />
         <div className="flex justify-end gap-2">
           {selectedId && (
             <button
               type="button"
               onClick={resetDraft}
-              className="rounded-xl border border-white/[0.08] bg-white/[0.05] px-3 py-1.5 text-[12px] text-slate-300"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[12px] text-slate-600"
             >
               取消编辑
             </button>
@@ -200,7 +204,7 @@ export const MobileQuickNotesView: React.FC = () => {
           <button
             type="submit"
             disabled={isSaving || (!title.trim() && !content.trim())}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/25 px-3.5 py-1.5 text-[12px] font-bold text-sky-100 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-[12px] font-bold text-white shadow-xs hover:bg-amber-400 disabled:opacity-40"
           >
             {isSaving ? (
               <Loader2 size={13} className="animate-spin" />
@@ -215,18 +219,18 @@ export const MobileQuickNotesView: React.FC = () => {
       </form>
 
       {error && (
-        <div className="mt-3 rounded-xl border border-rose-400/25 bg-rose-500/15 px-3 py-2 text-[12px] text-rose-100">
+        <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
           {error}
         </div>
       )}
 
       <div className="mt-4 space-y-2.5">
         {isLoading ? (
-          <div className="rounded-2xl border border-dashed border-white/[0.1] p-6 text-center text-[12px] text-slate-500">
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-6 text-center text-[12px] text-slate-500">
             正在同步快捷记录...
           </div>
         ) : notes.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/[0.1] p-6 text-center text-[12px] text-slate-500">
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-6 text-center text-[12px] text-slate-500">
             云端暂无快捷记录，可在上方新建并同步到电脑端
           </div>
         ) : (
@@ -234,15 +238,15 @@ export const MobileQuickNotesView: React.FC = () => {
             <div
               key={note.id}
               onClick={() => selectNote(note)}
-              className={`rounded-2xl border p-3.5 transition-colors ${
+              className={`rounded-2xl border p-3.5 shadow-xs transition-colors ${
                 selectedId === note.id
-                  ? 'border-sky-400/35 bg-sky-500/10'
-                  : 'border-white/[0.08] bg-[#161925]'
+                  ? 'border-sky-400 bg-sky-50/70'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-bold text-slate-100">{note.title}</div>
+                  <div className="truncate text-[13px] font-bold text-slate-900">{note.title}</div>
                   <div className="mt-0.5 text-[10px] text-slate-500">
                     {formatTimeLabel(note.updatedAt)}
                     {note.pinned ? ' · 已置顶' : ''}
@@ -257,10 +261,10 @@ export const MobileQuickNotesView: React.FC = () => {
                       void handleToTodo(note);
                     }}
                     title="转为待办卡片"
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-sky-600"
                   >
                     {todoNoticeId === note.id ? (
-                      <Check size={14} className="text-emerald-300" />
+                      <Check size={14} className="text-emerald-600" />
                     ) : (
                       <ListTodo size={14} />
                     )}
@@ -272,10 +276,10 @@ export const MobileQuickNotesView: React.FC = () => {
                       void handleCopy(note);
                     }}
                     title="复制内容"
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
                   >
                     {copiedId === note.id ? (
-                      <Check size={14} className="text-emerald-300" />
+                      <Check size={14} className="text-emerald-600" />
                     ) : (
                       <Copy size={14} />
                     )}
@@ -287,14 +291,14 @@ export const MobileQuickNotesView: React.FC = () => {
                       void handleDelete(note.id);
                     }}
                     title="删除"
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-200"
+                    className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
                   >
                     <Trash2 size={14} />
                   </button>
                 </div>
               </div>
               {note.content && (
-                <div className="mt-2 whitespace-pre-wrap break-words text-[12px] leading-5 text-slate-300">
+                <div className="mt-2 whitespace-pre-wrap break-words text-[12px] leading-5 text-slate-600">
                   {note.content}
                 </div>
               )}

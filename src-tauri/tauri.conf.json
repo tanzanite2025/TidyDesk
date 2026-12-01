@@ -14,8 +14,8 @@
       {
         "label": "handle",
         "title": "TidyDesk Handle",
-        "width": 102,
-        "height": 126,
+        "width": 114,
+        "height": 140,
         "url": "index.html?mode=handle",
         "resizable": false,
         "fullscreen": false,

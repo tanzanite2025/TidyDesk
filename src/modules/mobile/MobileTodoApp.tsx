@@ -323,24 +323,24 @@ const MobileBoardContent: React.FC<{
   const visibleError = localError || error;
 
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col bg-[#0f131d] text-slate-100">
-      <header className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#131826]/95 px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] backdrop-blur-md">
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#f4f6fb] text-slate-900">
+      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] backdrop-blur-md">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="truncate text-[15px] font-black tracking-tight">
+              <span className="truncate text-[15px] font-black tracking-tight text-slate-900">
                 TidyDesk 待办
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                   isAccountMode
-                    ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
-                    : 'border-amber-400/30 bg-amber-500/15 text-amber-200'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border-amber-200 bg-amber-50 text-amber-700'
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    isAccountMode ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'
+                    isAccountMode ? 'animate-pulse bg-emerald-500' : 'bg-amber-500'
                   }`}
                 />
                 {isAccountMode
@@ -348,12 +348,12 @@ const MobileBoardContent: React.FC<{
                   : `离线连续 · ${session.detachedUserId}`}
               </span>
               {pendingCount > 0 && (
-                <span className="inline-flex items-center rounded-full border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-200">
+                <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-700">
                   待传 {pendingCount}
                 </span>
               )}
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-500">
               <span>{counts.open} 未完成 · {counts.done} 已完成</span>
               <button
                 type="button"
@@ -365,7 +365,7 @@ const MobileBoardContent: React.FC<{
                   setShowWorkspaceSheet(true);
                   void loadWorkspaces();
                 }}
-                className="inline-flex items-center gap-1 rounded border border-white/[0.1] bg-white/[0.06] px-1.5 py-0.5 text-[9px] text-sky-200 hover:bg-white/[0.12]"
+                className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[9px] font-semibold text-sky-700 hover:bg-sky-100"
               >
                 <span>
                   {session.workspaceId === 'default'
@@ -393,7 +393,7 @@ const MobileBoardContent: React.FC<{
                 }
                 void refreshTodos().finally(onSyncStatusRefresh);
               }}
-              className="rounded-lg border border-white/[0.08] bg-white/[0.05] p-2 text-slate-300 hover:bg-white/[0.1]"
+              className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               title={isAccountMode ? '立即同步待传队列与云端最新' : '重连登录并同步'}
             >
               <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} />
@@ -401,7 +401,7 @@ const MobileBoardContent: React.FC<{
             <button
               type="button"
               onClick={() => void onLogout(isAccountMode)}
-              className="rounded-lg border border-white/[0.08] bg-white/[0.05] p-2 text-slate-300 hover:bg-rose-500/20 hover:text-rose-200"
+              className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-rose-50 hover:text-rose-600"
               title={isAccountMode ? '退出账号（保留本地离线继续编辑）' : '彻底退出并清空本地离线缓存'}
             >
               <LogOut size={15} />
@@ -410,7 +410,7 @@ const MobileBoardContent: React.FC<{
         </div>
 
         {!isAccountMode && session.detachedUserId && (
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
             <span>
               已退出账号并保留离线编辑（{pendingCount} 条待上传）；联网重登原账号即可同步上云
             </span>
@@ -418,14 +418,14 @@ const MobileBoardContent: React.FC<{
               <button
                 type="button"
                 onClick={onOpenReconnectAuth}
-                className="rounded-lg bg-sky-500/25 px-2.5 py-1 text-[10px] font-bold text-sky-100"
+                className="rounded-lg bg-sky-600 px-2.5 py-1 text-[10px] font-bold text-white"
               >
                 重连登录同步
               </button>
               <button
                 type="button"
                 onClick={() => void onLogout(false)}
-                className="rounded-lg border border-rose-400/30 bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-100"
+                className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-[10px] font-semibold text-rose-700"
               >
                 彻底清空
               </button>
@@ -434,14 +434,14 @@ const MobileBoardContent: React.FC<{
         )}
 
         {/* View Switcher: Todos vs QuickNotes */}
-        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-black/30 p-1">
+        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
           <button
             type="button"
             onClick={() => setMobileView('todos')}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-bold transition-colors ${
               mobileView === 'todos'
-                ? 'bg-white/[0.12] text-slate-100'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-white text-sky-700 shadow-xs'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             待办看板
@@ -451,8 +451,8 @@ const MobileBoardContent: React.FC<{
             onClick={() => setMobileView('notes')}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-bold transition-colors ${
               mobileView === 'notes'
-                ? 'bg-amber-500/20 text-amber-100'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-white text-amber-700 shadow-xs'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             <NotebookPen size={13} />
@@ -462,7 +462,7 @@ const MobileBoardContent: React.FC<{
 
         {/* Column Switcher Tabs */}
         {mobileView === 'todos' && (
-          <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl bg-black/25 p-1">
+          <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
             {(board?.columns || []).map(col => {
               const count = (cardsByColumn[col.id] || []).length;
               const active = col.id === activeColumnId;
@@ -473,8 +473,8 @@ const MobileBoardContent: React.FC<{
                   onClick={() => setActiveColumnId(col.id)}
                   className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-[12px] font-bold transition-colors ${
                     active
-                      ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/35'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'border border-sky-200 bg-white text-sky-700 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
                   <span>{col.title}</span>
@@ -500,13 +500,13 @@ const MobileBoardContent: React.FC<{
       {/* Quick Create + Mobile Instant Camera Card */}
       <form
         onSubmit={event => void handleQuickCreate(event)}
-        className="flex items-center gap-2 border-b border-white/[0.08] bg-[#121623] px-4 py-3"
+        className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-3"
       >
         <input
           value={quickTitle}
           onChange={event => setQuickTitle(event.target.value)}
           placeholder="输入待办标题..."
-          className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-white/[0.05] px-3 text-[13px] text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-400/40"
+          className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-[13px] text-slate-900 outline-none placeholder:text-slate-400 focus:border-sky-400 focus:bg-white"
         />
         <input
           ref={quickPhotoInputRef}
@@ -523,7 +523,7 @@ const MobileBoardContent: React.FC<{
           type="button"
           disabled={isCreating || isUploadingAttachment}
           onClick={() => quickPhotoInputRef.current?.click()}
-          className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-sky-400/30 bg-sky-500/20 px-3 text-[12px] font-bold text-sky-100 disabled:opacity-45"
+          className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 text-[12px] font-bold text-sky-700 hover:bg-sky-100 disabled:opacity-45"
           title="拍照并直接建立待办卡片"
         >
           {isCreating || isUploadingAttachment ? (
@@ -536,7 +536,7 @@ const MobileBoardContent: React.FC<{
         <button
           type="submit"
           disabled={isCreating || !quickTitle.trim()}
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/[0.08] text-slate-100 disabled:opacity-40"
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-40"
           title="快速建卡"
         >
           <Plus size={16} />
@@ -544,7 +544,7 @@ const MobileBoardContent: React.FC<{
       </form>
 
       {visibleError && (
-        <div className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-rose-400/25 bg-rose-500/15 px-3 py-2 text-[12px] text-rose-100">
+        <div className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
           <span className="flex-1">{visibleError}</span>
           <button
             type="button"
@@ -561,7 +561,7 @@ const MobileBoardContent: React.FC<{
       {/* Single-Column Card List */}
       <main className="flex-1 space-y-2.5 overflow-y-auto p-4 pb-[calc(5rem+env(safe-area-inset-bottom))]">
         {activeCards.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/[0.1] px-4 py-10 text-center text-[12px] text-slate-500">
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-4 py-10 text-center text-[12px] text-slate-500">
             {isLoading ? '正在从云端同步...' : '当前列暂无待办，可直接拍照或点击上方加号创建'}
           </div>
         ) : (
@@ -586,7 +586,7 @@ const MobileBoardContent: React.FC<{
           setSelectedCardId(null);
           setCreateModalColumnId(activeColumnId);
         }}
-        className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-5 z-20 inline-flex h-12 items-center gap-1.5 rounded-full bg-sky-500 px-4 text-[13px] font-bold text-white shadow-lg shadow-sky-500/30"
+        className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-5 z-20 inline-flex h-12 items-center gap-1.5 rounded-full bg-sky-600 px-4 text-[13px] font-bold text-white shadow-lg shadow-sky-600/25"
       >
         <Plus size={16} />
         详细新建
@@ -594,22 +594,22 @@ const MobileBoardContent: React.FC<{
 
       {showWorkspaceSheet && (
         <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/40 p-0 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={() => setShowWorkspaceSheet(false)}
         >
           <div
-            className="w-full max-w-[460px] space-y-4 rounded-t-2xl border border-white/[0.12] bg-[#151a29] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[12px] shadow-2xl sm:rounded-2xl sm:pb-5"
+            className="w-full max-w-[460px] space-y-4 rounded-t-2xl border border-slate-200 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-[12px] text-slate-900 shadow-2xl sm:rounded-2xl sm:pb-5"
             onClick={event => event.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Users size={16} className="text-sky-300" />
-                <span className="text-[14px] font-black">工作区管理与切换</span>
+                <Users size={16} className="text-sky-600" />
+                <span className="text-[14px] font-black text-slate-900">工作区管理与切换</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowWorkspaceSheet(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
               >
                 <X size={16} />
               </button>
@@ -617,7 +617,7 @@ const MobileBoardContent: React.FC<{
 
             <div className="max-h-56 space-y-1.5 overflow-y-auto">
               {loadingWorkspaces ? (
-                <div className="flex items-center justify-center py-6 text-slate-400">
+                <div className="flex items-center justify-center py-6 text-slate-500">
                   <Loader2 size={16} className="animate-spin" />
                 </div>
               ) : (
@@ -631,17 +631,17 @@ const MobileBoardContent: React.FC<{
                       onClick={() => void switchTargetWorkspace(ws.workspaceId)}
                       className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors ${
                         active
-                          ? 'border-sky-400/45 bg-sky-500/15 text-sky-100'
-                          : 'border-white/[0.08] bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]'
+                          ? 'border-sky-300 bg-sky-50 text-sky-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
                       }`}
                     >
                       <div className="min-w-0">
                         <div className="truncate font-semibold">{ws.title || ws.workspaceId}</div>
-                        <div className="truncate font-mono text-[10px] text-slate-400">
+                        <div className="truncate font-mono text-[10px] text-slate-500">
                           {ws.workspaceId} · {ws.role}
                         </div>
                       </div>
-                      {active && <Check size={15} className="shrink-0 text-sky-300" />}
+                      {active && <Check size={15} className="shrink-0 text-sky-600" />}
                     </button>
                   );
                 })
@@ -653,12 +653,12 @@ const MobileBoardContent: React.FC<{
                 value={newWorkspaceTitle}
                 onChange={event => setNewWorkspaceTitle(event.target.value)}
                 placeholder="新建共享工作区名称..."
-                className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-slate-100 outline-none focus:border-sky-400/50"
+                className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-slate-900 outline-none placeholder:text-slate-400 focus:border-sky-400 focus:bg-white"
               />
               <button
                 type="submit"
                 disabled={workspaceActionBusy || !newWorkspaceTitle.trim()}
-                className="h-10 shrink-0 rounded-xl bg-sky-500 px-3.5 font-bold text-white disabled:opacity-45"
+                className="h-10 shrink-0 rounded-xl bg-sky-600 px-3.5 font-bold text-white disabled:opacity-45"
               >
                 新建
               </button>
@@ -671,12 +671,12 @@ const MobileBoardContent: React.FC<{
                 placeholder="输入团队工作区邀请码..."
                 autoCapitalize="none"
                 autoCorrect="off"
-                className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 font-mono text-slate-100 outline-none focus:border-sky-400/50"
+                className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-slate-900 outline-none placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white"
               />
               <button
                 type="submit"
                 disabled={workspaceActionBusy || !inviteCodeInput.trim()}
-                className="h-10 shrink-0 rounded-xl border border-emerald-400/35 bg-emerald-500/20 px-3.5 font-bold text-emerald-100 disabled:opacity-45"
+                className="h-10 shrink-0 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-45"
               >
                 加入
               </button>
@@ -726,8 +726,8 @@ export const MobileTodoApp: React.FC = () => {
   useEffect(() => {
     const plugins = getCapacitorPlugins();
     void plugins.StatusBar?.setOverlaysWebView?.({ overlay: false });
-    void plugins.StatusBar?.setStyle?.({ style: 'DARK' });
-    void plugins.StatusBar?.setBackgroundColor?.({ color: '#0f131d' });
+    void plugins.StatusBar?.setStyle?.({ style: 'LIGHT' });
+    void plugins.StatusBar?.setBackgroundColor?.({ color: '#ffffff' });
 
     void nativeClient.accounts
       .getSession()
@@ -759,7 +759,7 @@ export const MobileTodoApp: React.FC = () => {
 
   if (checkingSession) {
     return (
-      <div className="grid min-h-[100dvh] place-items-center bg-[#0f131d] text-slate-300">
+      <div className="grid min-h-[100dvh] place-items-center bg-[#f4f6fb] text-slate-600">
         <Loader2 className="animate-spin" size={24} />
       </div>
     );

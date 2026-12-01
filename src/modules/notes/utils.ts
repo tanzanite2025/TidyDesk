@@ -203,3 +203,53 @@ export function parseStickyLocalDraft(raw: string | null, expectedNoteId: string
     savedAt: candidate.savedAt
   };
 }
+
+export interface QuickNoteLocalDraft {
+  selectedNoteId: string | null;
+  title: string;
+  content: string;
+  pinned: boolean;
+  favorite: boolean;
+  savedAt: number;
+}
+
+export function quickNotesDraftStorageKey(scope = 'local:default'): string {
+  return `tidydesk-quick-notes-draft:${scope}`;
+}
+
+export function draftScopeFromSession(session: {
+  activeUserId?: string | null;
+  detachedUserId?: string | null;
+  workspaceId?: string | null;
+}): string {
+  const userPart = session.activeUserId || session.detachedUserId || 'local';
+  const workspacePart = session.workspaceId || 'default';
+  return `${userPart}:${workspacePart}`;
+}
+
+export function parseQuickNoteLocalDraft(raw: string | null): QuickNoteLocalDraft | null {
+  if (!raw) return null;
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('[CRITICAL] Invalid local quick notes draft object shape');
+  }
+  const candidate = parsed as Partial<QuickNoteLocalDraft>;
+  if (
+    (candidate.selectedNoteId !== null && typeof candidate.selectedNoteId !== 'string') ||
+    typeof candidate.title !== 'string' ||
+    typeof candidate.content !== 'string' ||
+    typeof candidate.pinned !== 'boolean' ||
+    typeof candidate.favorite !== 'boolean' ||
+    typeof candidate.savedAt !== 'number'
+  ) {
+    throw new Error('[CRITICAL] Local quick notes draft payload validation failed');
+  }
+  return {
+    selectedNoteId: candidate.selectedNoteId,
+    title: candidate.title,
+    content: candidate.content,
+    pinned: candidate.pinned,
+    favorite: candidate.favorite,
+    savedAt: candidate.savedAt
+  };
+}

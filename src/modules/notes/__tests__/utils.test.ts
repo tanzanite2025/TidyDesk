@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { QuickNote } from '../../../types/quick-note';
 import {
   appendChecklistLine,
+  draftScopeFromSession,
   formatTimeLabel,
   noteMatchesQuery,
   parseChecklistItems,
+  parseQuickNoteLocalDraft,
   parseStickyLocalDraft,
   parseTimestampMs,
+  quickNotesDraftStorageKey,
   sortNotes,
   stickyDraftStorageKey,
   titleFromContent,
@@ -97,5 +100,60 @@ describe('notes utils', () => {
     expect(noteMatchesQuery(note, 'tidydesk vitest')).toBe(true);
     expect(noteMatchesQuery(note, 'tidydesk missing')).toBe(false);
     expect(titleFromContent('\n  第一行标题  \n第二行')).toBe('第一行标题');
+  });
+
+  it('validates QuickNote local draft recovery payloads cleanly and isolates workspace keys', () => {
+    expect(parseQuickNoteLocalDraft(null)).toBeNull();
+
+    const newDraftRaw = JSON.stringify({
+      selectedNoteId: null,
+      title: '草稿标题',
+      content: '正在编辑的内容',
+      pinned: true,
+      favorite: false,
+      savedAt: 1700000000000
+    });
+    expect(parseQuickNoteLocalDraft(newDraftRaw)).toEqual({
+      selectedNoteId: null,
+      title: '草稿标题',
+      content: '正在编辑的内容',
+      pinned: true,
+      favorite: false,
+      savedAt: 1700000000000
+    });
+
+    const editDraftRaw = JSON.stringify({
+      selectedNoteId: 'note-1',
+      title: '更新标题',
+      content: '更新内容',
+      pinned: false,
+      favorite: true,
+      savedAt: 1700000001000
+    });
+    expect(parseQuickNoteLocalDraft(editDraftRaw)?.selectedNoteId).toBe('note-1');
+
+    expect(() => parseQuickNoteLocalDraft('123')).toThrow(/\[CRITICAL\]/);
+    expect(() =>
+      parseQuickNoteLocalDraft(
+        JSON.stringify({
+          selectedNoteId: 42,
+          title: 'x',
+          content: 'y',
+          pinned: false,
+          favorite: false,
+          savedAt: 1
+        })
+      )
+    ).toThrow(/\[CRITICAL\]/);
+    expect(() => parseQuickNoteLocalDraft('{invalid-json')).toThrow();
+
+    expect(quickNotesDraftStorageKey('cloud:user-a')).toBe('tidydesk-quick-notes-draft:cloud:user-a');
+    expect(quickNotesDraftStorageKey('local:default')).not.toBe(
+      quickNotesDraftStorageKey('cloud:user-a')
+    );
+
+    expect(draftScopeFromSession({ activeUserId: 'u1', workspaceId: 'ws1' })).toBe('u1:ws1');
+    expect(draftScopeFromSession({ detachedUserId: 'u2', workspaceId: null })).toBe('u2:default');
+    expect(draftScopeFromSession({})).toBe('local:default');
   });
 });

@@ -280,7 +280,11 @@ export function createTauriNativeClient(): NativeClient {
       download: () => invoke<UpdateSnapshot>('updates_download'),
       cancelDownload: () => invoke<UpdateSnapshot>('updates_cancel_download'),
       install: () => invoke<UpdateSnapshot>('updates_install'),
-      onChange: callback => onTauriEvent<UpdateSnapshot>('updates-state', callback)
+      onChange: callback => onTauriEvent<UpdateSnapshot>('updates-state', callback),
+      onPrepareForUpdate: callback =>
+        onTauriEvent<{ requestId: number }>('app-prepare-for-update', callback),
+      ackPrepareForUpdate: (requestId: number) =>
+        invoke<void>('updates_ack_prepare_for_update', { requestId })
     },
     events: {
       send: (channel: TidyDeskSendChannel) => {

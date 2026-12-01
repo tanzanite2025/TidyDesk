@@ -376,8 +376,8 @@ pub fn settings_window_bounds(app: &AppHandle) -> Result<ShellBounds, String> {
     ))
 }
 
-const HANDLE_LOGICAL_WIDTH: u32 = 102;
-const HANDLE_LOGICAL_HEIGHT: u32 = 126;
+const HANDLE_LOGICAL_WIDTH: u32 = 114;
+const HANDLE_LOGICAL_HEIGHT: u32 = 140;
 const HANDLE_DEFAULT_RIGHT_MARGIN: u32 = 16;
 
 pub fn compute_handle_bounds_for_work_area(work_area: WorkAreaMonitor) -> ShellBounds {
@@ -507,7 +507,7 @@ mod tests {
             scale_factor: 1.0,
         };
         let h_fhd = compute_handle_bounds_for_work_area(fhd);
-        assert_eq!((h_fhd.width, h_fhd.height), (102, 126));
+        assert_eq!((h_fhd.width, h_fhd.height), (114, 140));
         assert_eq!(h_fhd.x + h_fhd.width as i32, 1920 - 16);
 
         let uhd_200 = WorkAreaMonitor {
@@ -520,7 +520,7 @@ mod tests {
             scale_factor: 2.0,
         };
         let h_uhd = compute_handle_bounds_for_work_area(uhd_200);
-        assert_eq!((h_uhd.width, h_uhd.height), (204, 252));
+        assert_eq!((h_uhd.width, h_uhd.height), (228, 280));
         assert_eq!(h_uhd.x + h_uhd.width as i32, 3840 - 32);
     }
 
@@ -548,8 +548,8 @@ mod tests {
         let dragged = ShellBounds {
             x: 320,
             y: 140,
-            width: 102,
-            height: 126,
+            width: 114,
+            height: 140,
         };
         let kept =
             clamp_handle_position_to_monitors(Some(dragged), &[primary, secondary], Some(primary))
@@ -559,8 +559,8 @@ mod tests {
         let offscreen = ShellBounds {
             x: 3600,
             y: 980,
-            width: 102,
-            height: 126,
+            width: 114,
+            height: 140,
         };
         let recovered =
             clamp_handle_position_to_monitors(Some(offscreen), &[primary], Some(primary))

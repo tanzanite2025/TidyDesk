@@ -181,18 +181,18 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
   }, [handleClose, isUploading]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="flex w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#131724] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
-          <div className="flex items-center gap-2 text-[13px] font-bold text-slate-100">
-            <Camera size={16} className="text-sky-300" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm">
+      <div className="flex w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <div className="flex items-center gap-2 text-[13px] font-bold text-slate-900">
+            <Camera size={16} className="text-sky-600" />
             <span>拍照添加到待办卡片</span>
           </div>
           <button
             type="button"
             disabled={isUploading}
             onClick={handleClose}
-            className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-100 disabled:opacity-40"
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
           >
             <X size={15} />
           </button>
@@ -201,7 +201,7 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
         <div className="p-4">
           {devices.length > 1 && !capturedPreviewUrl && (
             <div className="mb-3 flex items-center gap-2">
-              <span className="text-[11px] text-slate-400">摄像头</span>
+              <span className="text-[11px] text-slate-500">摄像头</span>
               <select
                 value={selectedDeviceId}
                 onChange={event => {
@@ -209,10 +209,10 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
                   setSelectedDeviceId(nextId);
                   void startCamera(nextId);
                 }}
-                className="flex-1 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[12px] text-slate-100 outline-none"
+                className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[12px] text-slate-800 outline-none focus:border-sky-400"
               >
                 {devices.map((device, index) => (
-                  <option key={device.deviceId} value={device.deviceId} className="bg-[#131724]">
+                  <option key={device.deviceId} value={device.deviceId} className="bg-white">
                     {device.label || `摄像头 ${index + 1}`}
                   </option>
                 ))}
@@ -221,13 +221,13 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
           )}
 
           {cameraError ? (
-            <div className="rounded-lg border border-rose-400/25 bg-rose-500/10 p-4 text-[12px] leading-5 text-rose-100">
+            <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-[12px] leading-5 text-rose-700">
               {cameraError}
               <div className="mt-3">
                 <button
                   type="button"
                   onClick={() => void startCamera(selectedDeviceId || undefined)}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-slate-100 hover:bg-white/15"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
                 >
                   <RefreshCw size={12} />
                   重试打开摄像头
@@ -235,7 +235,7 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black">
+            <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
               {capturedPreviewUrl ? (
                 <img src={capturedPreviewUrl} alt="拍照预览" className="h-full w-full object-contain" />
               ) : (
@@ -248,7 +248,7 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
                 />
               )}
               {isStarting && !capturedPreviewUrl && (
-                <div className="absolute inset-0 grid place-items-center bg-black/50 text-[12px] text-slate-300">
+                <div className="absolute inset-0 grid place-items-center bg-slate-900/55 text-[12px] text-white">
                   正在启动摄像头...
                 </div>
               )}
@@ -256,12 +256,12 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] px-4 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3">
           <button
             type="button"
             disabled={isUploading}
             onClick={handleClose}
-            className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-40"
+            className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-40"
           >
             取消
           </button>
@@ -271,7 +271,7 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
                 type="button"
                 disabled={isUploading}
                 onClick={clearPreview}
-                className="rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[12px] font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
               >
                 重拍
               </button>
@@ -279,7 +279,7 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
                 type="button"
                 disabled={isUploading}
                 onClick={() => void handleConfirmUpload()}
-                className="rounded-lg bg-sky-500 px-4 py-1.5 text-[12px] font-bold text-white hover:bg-sky-400 disabled:opacity-50"
+                className="rounded-lg bg-sky-600 px-4 py-1.5 text-[12px] font-bold text-white hover:bg-sky-500 disabled:opacity-50"
               >
                 {isUploading ? '正在保存...' : '保存到卡片'}
               </button>
@@ -289,7 +289,7 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
               type="button"
               disabled={isStarting || Boolean(cameraError)}
               onClick={captureFrame}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-1.5 text-[12px] font-bold text-white hover:bg-sky-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-1.5 text-[12px] font-bold text-white hover:bg-sky-500 disabled:opacity-50"
             >
               <Camera size={14} />
               拍照

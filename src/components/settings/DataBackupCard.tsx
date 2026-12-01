@@ -21,11 +21,31 @@ function formatSnapshotTime(msText: string): string {
   });
 }
 
+function classifySnapshot(folderName: string): { label: string; badgeClass: string } {
+  if (folderName.startsWith('pre-update-')) {
+    return {
+      label: '更新前自动',
+      badgeClass: 'border border-amber-200 bg-amber-50 text-amber-700'
+    };
+  }
+  if (folderName.startsWith('pre-restore-')) {
+    return {
+      label: '恢复前保护',
+      badgeClass: 'border border-indigo-200 bg-indigo-50 text-indigo-700'
+    };
+  }
+  return {
+    label: '手动快照',
+    badgeClass: 'border border-sky-200 bg-sky-50 text-sky-700'
+  };
+}
+
 /**
  * Local snapshot backup, SHA-256 integrity verification, and safe pre-backed restore card.
  */
 export const DataBackupCard: React.FC = () => {
   const [snapshots, setSnapshots] = React.useState<DataSnapshotSummary[]>([]);
+  const [showAllSnapshots, setShowAllSnapshots] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
@@ -34,7 +54,7 @@ export const DataBackupCard: React.FC = () => {
     if (!nativeClient.isAvailable()) return;
     try {
       const items = await nativeClient.backup.listSnapshots();
-      setSnapshots(items.slice(0, 5));
+      setSnapshots(items);
     } catch (err) {
       setError(`读取快照列表失败: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -105,91 +125,108 @@ export const DataBackupCard: React.FC = () => {
   return (
     <div className="mb-6">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold text-slate-200">数据安全与快照备份</h3>
+        <h3 className="text-[13px] font-semibold text-slate-700">数据安全与快照备份</h3>
         <button
           type="button"
           disabled={busy}
           onClick={() => void handleCreate()}
-          className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/25 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/25 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-[11px] font-semibold text-sky-700 transition-colors hover:bg-sky-100 disabled:opacity-50"
         >
           <HardDriveDownload size={13} />
           立即备份快照
         </button>
       </div>
 
-      <div className="rounded-lg border border-white/[0.08] bg-white/[0.04] p-4">
-        <div className="text-[11px] leading-4 text-slate-400">
+      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="text-[11px] leading-4 text-slate-500">
           备份范围：当前工作区的待办看板、卡片正文与附件、速记、桌面便签及离线同步队列（带 SHA-256 校验清单）。
         </div>
 
         {error && (
-          <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100">
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700">
             <AlertCircle size={14} className="mt-0.5 shrink-0" />
             <span className="break-all">{error}</span>
           </div>
         )}
 
         {notice && (
-          <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-100">
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-700">
             <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
             <span className="break-all">{notice}</span>
           </div>
         )}
 
         {snapshots.length === 0 ? (
-          <div className="mt-3 rounded-lg border border-dashed border-white/[0.08] px-3 py-3 text-center text-[11px] text-slate-500">
+          <div className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-3 py-3 text-center text-[11px] text-slate-500">
             暂无本地数据快照，点击右上角「立即备份快照」创建第一份可校验副本。
           </div>
         ) : (
           <div className="mt-3 space-y-2">
-            {snapshots.map(item => (
-              <div
-                key={item.snapshotDir}
-                className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 ${
-                  item.corruptError
-                    ? 'border-rose-400/25 bg-rose-500/10'
-                    : 'border-white/[0.06] bg-black/20'
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-200">
-                    <span>{formatSnapshotTime(item.createdAtMs)}</span>
-                    <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-normal text-slate-300">
-                      {item.scopeId}
-                    </span>
+            {(showAllSnapshots ? snapshots : snapshots.slice(0, 5)).map(item => {
+              const badge = classifySnapshot(item.folderName);
+              return (
+                <div
+                  key={item.snapshotDir}
+                  className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 ${
+                    item.corruptError
+                      ? 'border-rose-200 bg-rose-50'
+                      : 'border-slate-200 bg-slate-50/70'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-800">
+                      <span>{formatSnapshotTime(item.createdAtMs)}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${badge.badgeClass}`}>
+                        {badge.label}
+                      </span>
+                      <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-normal text-slate-600">
+                        {item.scopeId}
+                      </span>
+                    </div>
+                    {item.corruptError ? (
+                      <div className="mt-0.5 break-all text-[10px] text-rose-700">
+                        清单异常：{item.corruptError}
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 text-[10px] text-slate-500">
+                        {item.fileCount} 文件 · {formatBytes(item.totalBytes)} · v{item.appVersion}
+                      </div>
+                    )}
                   </div>
-                  {item.corruptError ? (
-                    <div className="mt-0.5 break-all text-[10px] text-rose-200">
-                      清单异常：{item.corruptError}
-                    </div>
-                  ) : (
-                    <div className="mt-0.5 text-[10px] text-slate-500">
-                      {item.fileCount} 文件 · {formatBytes(item.totalBytes)} · v{item.appVersion}
-                    </div>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(item.corruptError)}
+                      onClick={() => void handleVerify(item)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <ShieldCheck size={12} className="text-emerald-600" />
+                      校验
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(item.corruptError)}
+                      onClick={() => void handleRestore(item)}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+                    >
+                      <RotateCcw size={12} />
+                      恢复
+                    </button>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={busy || Boolean(item.corruptError)}
-                    onClick={() => void handleVerify(item)}
-                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-white/[0.12] disabled:opacity-40"
-                  >
-                    <ShieldCheck size={12} />
-                    校验
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || Boolean(item.corruptError)}
-                    onClick={() => void handleRestore(item)}
-                    className="inline-flex items-center gap-1 rounded-md border border-amber-400/20 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-100 hover:bg-amber-500/20 disabled:opacity-40"
-                  >
-                    <RotateCcw size={12} />
-                    恢复
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
+            {snapshots.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllSnapshots(prev => !prev)}
+                className="w-full rounded-lg border border-dashed border-slate-200 bg-slate-50/60 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              >
+                {showAllSnapshots
+                  ? '收起历史快照（仅显示最新 5 份）'
+                  : `查看全部 ${snapshots.length} 份快照（含手动 / 更新前自动备份）`}
+              </button>
+            )}
           </div>
         )}
       </div>

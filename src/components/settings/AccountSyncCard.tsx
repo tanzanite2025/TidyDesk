@@ -505,12 +505,12 @@ export const AccountSyncCard: React.FC = () => {
 
   return (
     <div className="mb-6">
-      <h3 className="mb-3 text-[13px] font-semibold text-slate-200">多账号与云协同底座</h3>
-      <div className="space-y-3 rounded-lg border border-white/[0.08] bg-white/[0.04] p-4">
+      <h3 className="mb-3 text-[13px] font-semibold text-slate-700">多账号与云协同底座</h3>
+      <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-100">
-              <Cloud size={14} className={isAccountMode ? 'text-sky-300' : 'text-slate-400'} />
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-900">
+              <Cloud size={14} className={isAccountMode ? 'text-sky-600' : 'text-slate-400'} />
               <span>
                 {isAccountMode
                   ? `账号工作区：${session?.displayName || session?.activeUserId}`
@@ -526,7 +526,7 @@ export const AccountSyncCard: React.FC = () => {
               type="button"
               disabled={busyAction}
               onClick={() => void handleLogoutToLocal(true)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
             >
               <LogOut size={12} />
               退出账号（保留数据）
@@ -535,7 +535,7 @@ export const AccountSyncCard: React.FC = () => {
         </div>
 
         {!isAccountMode && session?.detachedUserId && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
             <span>
               当前正离线延续使用账号 <span className="font-mono font-semibold">{session.detachedUserId}</span>
               （{session.detachedWorkspaceId || 'default'}）的最新数据；本机编辑会暂存队列（待推 {syncStatus?.pendingCount ?? 0} 条），同账号重登即可同步上云。
@@ -544,7 +544,7 @@ export const AccountSyncCard: React.FC = () => {
               type="button"
               disabled={busyAction}
               onClick={() => void handleLogoutToLocal(false)}
-              className="rounded border border-amber-300/30 bg-black/25 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-black/40 disabled:opacity-50"
+              className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
             >
               彻底切回独立空白本地
             </button>
@@ -552,35 +552,35 @@ export const AccountSyncCard: React.FC = () => {
         )}
 
         {error && (
-          <div className="rounded-md border border-rose-400/20 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100">
+          <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700">
             {error}
           </div>
         )}
         {notice && (
-          <div className="rounded-md border border-emerald-400/20 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-100">
+          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-700">
             {notice}
           </div>
         )}
 
         {isAccountMode ? (
-          <div className="space-y-2.5 rounded-lg border border-white/[0.08] bg-slate-950/35 p-3 text-[11px]">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+          <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500">
               <span>
-                账号 ID：<span className="font-mono text-slate-200">{session?.activeUserId}</span>
-                <span className="ml-2 rounded border border-white/[0.08] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
+                账号 ID：<span className="font-mono font-semibold text-slate-800">{session?.activeUserId}</span>
+                <span className="ml-2 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-700">
                   {session?.workspaceId || 'default'}
                 </span>
               </span>
               <span>
-                待同步队列：<span className="font-semibold text-sky-300">{syncStatus?.pendingCount ?? 0}</span> 条
+                待同步队列：<span className="font-semibold text-sky-600">{syncStatus?.pendingCount ?? 0}</span> 条
               </span>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500">
               <span className="truncate">
-                同步服务端：<span className="text-slate-200">{session?.serverEndpoint || '未配置（仅本地发件箱）'}</span>
+                同步服务端：<span className="text-slate-800">{session?.serverEndpoint || '未配置（仅本地发件箱）'}</span>
               </span>
               {session?.lastSyncCursor && (
-                <span className="font-mono text-[10px] text-slate-400">游标 #{session.lastSyncCursor}</span>
+                <span className="font-mono text-[10px] text-slate-500">游标 #{session.lastSyncCursor}</span>
               )}
             </div>
 
@@ -641,7 +641,7 @@ export const AccountSyncCard: React.FC = () => {
                 type="button"
                 disabled={busyAction}
                 onClick={() => void handleSyncNow()}
-                className="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-2.5 py-1.5 font-semibold text-sky-100 hover:bg-sky-500/30 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1.5 font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-50"
               >
                 <RefreshCw size={12} className={busyAction ? 'animate-spin' : ''} />
                 {session?.serverEndpoint ? '立即云端同步' : '同步检查'}
@@ -654,13 +654,13 @@ export const AccountSyncCard: React.FC = () => {
                   title="开启后将记忆偏好，重启桌面端后自动恢复后台协同"
                   className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-semibold disabled:opacity-50 ${
                     syncStatus?.realtimeActive
-                      ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                      : 'border-white/[0.08] bg-white/[0.05] text-slate-200 hover:bg-white/[0.1]'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      syncStatus?.realtimeActive ? 'animate-pulse bg-emerald-400' : 'bg-slate-500'
+                      syncStatus?.realtimeActive ? 'animate-pulse bg-emerald-500' : 'bg-slate-400'
                     }`}
                   />
                   {syncStatus?.realtimeActive ? '实时推送已开启（重启自动恢复）' : '开启实时推送'}
@@ -675,7 +675,7 @@ export const AccountSyncCard: React.FC = () => {
                   setTokenInput('');
                   setEditingEndpoint(prev => !prev);
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 font-semibold text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
               >
                 配置服务端
               </button>
@@ -684,7 +684,7 @@ export const AccountSyncCard: React.FC = () => {
                   type="button"
                   disabled={busyAction}
                   onClick={() => void handleToggleWorkspacesPanel()}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 font-semibold text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                 >
                   <Users size={12} />
                   工作区与邀请
@@ -695,7 +695,7 @@ export const AccountSyncCard: React.FC = () => {
                   type="button"
                   disabled={busyAction}
                   onClick={() => void handleLoadRemoteSessions()}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 font-semibold text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                 >
                   <MonitorSmartphone size={12} />
                   设备管理
@@ -710,7 +710,7 @@ export const AccountSyncCard: React.FC = () => {
                     setShowSessionsPanel(false);
                     setShowWorkspacesPanel(false);
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 font-semibold text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                 >
                   <KeyRound size={12} />
                   改密
@@ -720,7 +720,7 @@ export const AccountSyncCard: React.FC = () => {
                 type="button"
                 disabled={busyAction}
                 onClick={() => void handleImportLocalTodos()}
-                className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 font-semibold text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
               >
                 <FolderDown size={12} />
                 导入单机待办
@@ -730,7 +730,7 @@ export const AccountSyncCard: React.FC = () => {
                   type="button"
                   disabled={busyAction}
                   onClick={() => void handleClearOutbox()}
-                  className="inline-flex items-center gap-1 rounded-md border border-rose-400/20 bg-rose-500/10 px-2.5 py-1.5 font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                 >
                   <Trash2 size={12} />
                   清空队列

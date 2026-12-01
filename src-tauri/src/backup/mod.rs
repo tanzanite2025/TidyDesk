@@ -15,6 +15,8 @@ const SNAPSHOT_MANIFEST_FILE: &str = "snapshot-manifest.json";
 const SNAPSHOT_VERSION: u32 = 1;
 const SNAPSHOT_DIR_PREFIX: &str = "snapshot-";
 const PRE_RESTORE_PREFIX: &str = "pre-restore-";
+const PRE_UPDATE_PREFIX: &str = "pre-update-";
+const MAX_AUTO_PRE_UPDATE_SNAPSHOTS: usize = 5;
 static SNAPSHOT_FOLDER_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn next_snapshot_folder_name(prefix: &str, now_ms: &str) -> String {
@@ -708,6 +710,61 @@ pub async fn backup_create_snapshot(
     .map_err(|err| format!("backup create task failed: {err}"))?
 }
 
+/// Remove excess snapshots sharing a specific prefix (e.g. `pre-update-`), keeping only `keep_latest`.
+pub(crate) fn prune_prefixed_snapshots_in_dir(
+    backups_root: &Path,
+    prefix: &str,
+    keep_latest: usize,
+) -> Result<usize, String> {
+    let snapshots = list_data_snapshots_in_dir(backups_root)?;
+    let mut removed = 0usize;
+    let mut kept = 0usize;
+    for item in snapshots {
+        if !item.folder_name.starts_with(prefix) {
+            continue;
+        }
+        if kept < keep_latest {
+            kept += 1;
+            continue;
+        }
+        fs::remove_dir_all(&item.snapshot_dir).map_err(|err| {
+            format!(
+                "清理旧自动更新快照失败 {}: {err}",
+                Path::new(&item.snapshot_dir).display()
+            )
+        })?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+/// Atomically checkpoint WAL and snapshot the active workspace right before an in-place app update.
+pub(crate) async fn create_pre_update_snapshot(
+    app: &AppHandle,
+) -> Result<DataSnapshotSummary, String> {
+    let sync_lock = app.state::<crate::sync::SyncExecutionLockState>();
+    let _sync_guard = sync_lock.0.lock().await;
+    let task_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let now_ms = crate::timestamp_string();
+        let app_version = task_app.package_info().version.to_string();
+        let backups_root = backups_root_dir(&task_app)?;
+        let dest_dir = backups_root.join(next_snapshot_folder_name(PRE_UPDATE_PREFIX, &now_ms));
+        let summary = with_all_store_locks(&task_app, false, || {
+            let (scope_id, sources, _) = active_backup_specs(&task_app)?;
+            create_data_snapshot_from_sources(&sources, &dest_dir, &scope_id, &app_version, &now_ms)
+        })?;
+        prune_prefixed_snapshots_in_dir(
+            &backups_root,
+            PRE_UPDATE_PREFIX,
+            MAX_AUTO_PRE_UPDATE_SNAPSHOTS,
+        )?;
+        Ok(summary)
+    })
+    .await
+    .map_err(|err| format!("pre-update backup task failed: {err}"))?
+}
+
 #[tauri::command]
 pub async fn backup_verify_snapshot(
     snapshot_dir: String,
@@ -1117,6 +1174,86 @@ mod tests {
                 .collect()
         };
         assert_eq!(ids, vec!["n1".to_string()]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pre_update_snapshot_prunes_oldest_beyond_limit() {
+        let root = std::env::temp_dir().join(format!(
+            "tidydesk_pre_update_prune_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let source_dir = root.join("sources");
+        fs::create_dir_all(&source_dir).unwrap();
+        let db_path = source_dir.join("tidydesk-local.db");
+        fs::write(&db_path, b"dummy").unwrap();
+
+        let backups_root = root.join("backups");
+        fs::create_dir_all(&backups_root).unwrap();
+
+        let stamps = [
+            "20261201-010000-001",
+            "20261201-020000-002",
+            "20261201-030000-003",
+            "20261201-040000-004",
+            "20261201-050000-005",
+            "20261201-060000-006",
+            "20261201-070000-007",
+        ];
+        for stamp in stamps {
+            let dir = backups_root.join(format!("{PRE_UPDATE_PREFIX}{stamp}"));
+            let _ = create_data_snapshot_from_sources(
+                &[BackupSourceSpec {
+                    archive_prefix: "tidydesk-local.db".to_string(),
+                    source_path: db_path.clone(),
+                    is_dir: false,
+                }],
+                &dir,
+                "local",
+                "0.0.10",
+                stamp,
+            )
+            .unwrap();
+        }
+
+        let manual_dir = backups_root.join(format!("{SNAPSHOT_DIR_PREFIX}20261201-000000-000"));
+        let _ = create_data_snapshot_from_sources(
+            &[BackupSourceSpec {
+                archive_prefix: "tidydesk-local.db".to_string(),
+                source_path: db_path.clone(),
+                is_dir: false,
+            }],
+            &manual_dir,
+            "local",
+            "0.0.10",
+            "20261201-000000-000",
+        )
+        .unwrap();
+
+        let removed = prune_prefixed_snapshots_in_dir(
+            &backups_root,
+            PRE_UPDATE_PREFIX,
+            MAX_AUTO_PRE_UPDATE_SNAPSHOTS,
+        )
+        .unwrap();
+        assert_eq!(removed, 2);
+
+        assert!(!backups_root
+            .join(format!("{PRE_UPDATE_PREFIX}{}", stamps[0]))
+            .exists());
+        assert!(!backups_root
+            .join(format!("{PRE_UPDATE_PREFIX}{}", stamps[1]))
+            .exists());
+        for stamp in &stamps[2..] {
+            assert!(backups_root
+                .join(format!("{PRE_UPDATE_PREFIX}{stamp}"))
+                .exists());
+        }
+        assert!(manual_dir.exists());
 
         let _ = fs::remove_dir_all(&root);
     }

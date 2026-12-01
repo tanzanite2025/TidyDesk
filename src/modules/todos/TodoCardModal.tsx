@@ -38,12 +38,12 @@ const MarkdownToolbar: React.FC<{
   onModeChange: (mode: EditorMode) => void;
   onInsert: (before: string, after?: string, placeholder?: string) => void;
 }> = ({ mode, onModeChange, onInsert }) => (
-  <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.08] bg-white/[0.03] px-3 py-1.5">
+  <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50/90 px-3 py-1.5">
     <button
       type="button"
       title="标题"
       onClick={() => onInsert('# ', '', '标题')}
-      className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
     >
       <Heading1 size={14} />
     </button>
@@ -51,7 +51,7 @@ const MarkdownToolbar: React.FC<{
       type="button"
       title="列表"
       onClick={() => onInsert('- ', '', '列表项')}
-      className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
     >
       <List size={14} />
     </button>
@@ -59,7 +59,7 @@ const MarkdownToolbar: React.FC<{
       type="button"
       title="任务项"
       onClick={() => onInsert('- [ ] ', '', '任务')}
-      className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
     >
       <CheckSquare size={14} />
     </button>
@@ -67,7 +67,7 @@ const MarkdownToolbar: React.FC<{
       type="button"
       title="加粗"
       onClick={() => onInsert('**', '**', '加粗')}
-      className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
     >
       <Bold size={14} />
     </button>
@@ -75,7 +75,7 @@ const MarkdownToolbar: React.FC<{
       type="button"
       title="斜体"
       onClick={() => onInsert('*', '*', '斜体')}
-      className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
     >
       <Italic size={14} />
     </button>
@@ -83,7 +83,7 @@ const MarkdownToolbar: React.FC<{
       type="button"
       title="链接"
       onClick={() => onInsert('[', '](https://)', '链接文字')}
-      className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
     >
       <Link size={14} />
     </button>
@@ -91,17 +91,19 @@ const MarkdownToolbar: React.FC<{
       type="button"
       title="表格"
       onClick={() => onInsert('\n| 项目 | 说明 |\n| --- | --- |\n| ', ' |  |\n', '内容')}
-      className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
     >
       <Table2 size={14} />
     </button>
-    <div className="ml-auto flex rounded-md border border-white/[0.08] bg-black/20 p-0.5">
+    <div className="ml-auto flex rounded-md border border-slate-200 bg-slate-200/60 p-0.5">
       <button
         type="button"
         title="编辑"
         onClick={() => onModeChange('write')}
         className={`rounded px-2 py-1 ${
-          mode === 'write' ? 'bg-white/[0.12] text-slate-100' : 'text-slate-500 hover:text-slate-200'
+          mode === 'write'
+            ? 'bg-white text-slate-900 shadow-xs'
+            : 'text-slate-500 hover:text-slate-800'
         }`}
       >
         <Edit3 size={13} />
@@ -112,8 +114,8 @@ const MarkdownToolbar: React.FC<{
         onClick={() => onModeChange('preview')}
         className={`rounded px-2 py-1 ${
           mode === 'preview'
-            ? 'bg-white/[0.12] text-slate-100'
-            : 'text-slate-500 hover:text-slate-200'
+            ? 'bg-white text-slate-900 shadow-xs'
+            : 'text-slate-500 hover:text-slate-800'
         }`}
       >
         <Eye size={13} />
@@ -558,7 +560,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-sm"
       onDragOver={preventExternalFileDrop}
       onDrop={preventExternalFileDrop}
       onClick={() => void handleRequestClose()}
@@ -580,12 +582,12 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         onDragOver={preventExternalFileDrop}
         onDrop={preventExternalFileDrop}
         onClick={event => event.stopPropagation()}
-        className="flex h-[94dvh] max-h-[920px] w-[96vw] max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#141824] shadow-2xl sm:h-[88vh] sm:w-[90vw]"
+        className="flex h-[94dvh] max-h-[920px] w-[96vw] max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:h-[88vh] sm:w-[90vw]"
       >
         {/* Top Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/75 px-5 py-3.5">
           <div className="flex min-w-[200px] flex-1 items-center gap-2.5">
-            <span className="shrink-0 rounded-md bg-sky-400/20 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-200">
+            <span className="shrink-0 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-700">
               {mode === 'create' ? '新建任务' : `Rev ${activeCard?.revision ?? 1}`}
             </span>
             <input
@@ -596,7 +598,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                 if (mode === 'detail') setIsDirty(true);
               }}
               placeholder="输入任务标题..."
-              className="min-w-0 flex-1 bg-transparent text-[15px] font-black text-slate-100 outline-none placeholder:text-slate-600"
+              className="min-w-0 flex-1 bg-transparent text-[15px] font-black text-slate-900 outline-none placeholder:text-slate-400"
             />
           </div>
 
@@ -613,8 +615,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                 }}
                 className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                   columnId === col.id
-                    ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
-                    : 'bg-white/[0.05] text-slate-400 hover:bg-white/[0.1] hover:text-slate-200'
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
                 {col.title}
@@ -623,12 +625,12 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
 
             {mode === 'detail' && activeCard && (
               <>
-                <div className="mx-1 h-4 w-px bg-white/[0.08]" />
+                <div className="mx-1 h-4 w-px bg-slate-200" />
                 <button
                   type="button"
                   title="立即保存 (Ctrl+Enter)"
                   onClick={() => void saveDetailDraft(activeCard.id, title, content)}
-                  className="rounded-md p-1.5 text-slate-400 hover:bg-emerald-500/15 hover:text-emerald-200"
+                  className="rounded-md p-1.5 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
                 >
                   <Check size={15} />
                 </button>
@@ -636,7 +638,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                   type="button"
                   title="删除任务"
                   onClick={() => void handleDeleteCard()}
-                  className="rounded-md p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
+                  className="rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
                 >
                   <Trash2 size={15} />
                 </button>
@@ -647,7 +649,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
               type="button"
               title="关闭"
               onClick={() => void handleRequestClose()}
-              className="ml-1 rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+              className="ml-1 rounded-md p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
             >
               <X size={15} />
             </button>
@@ -655,7 +657,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         </div>
 
         {/* Urgency / Card Color Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-5 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-5 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
               紧急度
@@ -679,7 +681,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                     isActive
                       ? option.chipActiveClass
-                      : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-200'
+                      : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
                   <span className={`h-2 w-2 rounded-full ${option.dotClass}`} />
@@ -696,7 +698,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         </div>
 
         {visibleNotice && (
-          <div className="mx-5 mt-3 flex items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+          <div className="mx-5 mt-3 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
             <span className="flex-1">{visibleNotice}</span>
             <button
               type="button"
@@ -704,7 +706,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                 setModalNotice(null);
                 clearError();
               }}
-              className="rounded p-0.5 text-amber-200/80 hover:bg-amber-400/15 hover:text-amber-50"
+              className="rounded p-0.5 text-amber-600 hover:bg-amber-100 hover:text-amber-900"
               title="关闭提示"
             >
               <X size={13} />
@@ -713,14 +715,14 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         )}
 
         {/* Adaptive Workbench Body: Single column <1024px, Balanced Two-Column >=1024px */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-5 lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)] lg:gap-5 lg:overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-[#f4f6fb] p-5 lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)] lg:gap-5 lg:overflow-hidden">
           {/* Left Column: Description & Structured Subtasks */}
           <div className="space-y-4 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
-            <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.025]">
-              <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2">
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
                 <div className="flex items-center gap-2">
-                  <FileText size={14} className="text-slate-400" />
-                  <span className="text-[12px] font-bold text-slate-200">任务描述</span>
+                  <FileText size={14} className="text-sky-600" />
+                  <span className="text-[12px] font-bold text-slate-800">任务描述</span>
                 </div>
                 {isLoadingDetail && <Loader2 size={12} className="animate-spin text-slate-400" />}
               </div>
@@ -744,10 +746,10 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                     }
                   }}
                   placeholder="填写任务说明、验收标准或链接（支持弹窗内 Ctrl+V 贴图）..."
-                  className="min-h-[140px] max-h-[260px] w-full resize-y bg-transparent p-3.5 text-[12px] leading-5 text-slate-100 outline-none placeholder:text-slate-600"
+                  className="min-h-[140px] max-h-[260px] w-full resize-y bg-white p-3.5 text-[12px] leading-5 text-slate-800 outline-none placeholder:text-slate-400"
                 />
               ) : (
-                <div className="min-h-[140px] max-h-[260px] overflow-y-auto p-3.5">
+                <div className="min-h-[140px] max-h-[260px] overflow-y-auto bg-slate-50/70 p-3.5">
                   <MarkdownPreview content={content || '暂无描述'} />
                 </div>
               )}
@@ -831,7 +833,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-white/[0.08] px-5 py-2.5 text-[11px] text-slate-500">
+        <div className="flex items-center justify-between border-t border-slate-200 bg-white px-5 py-2.5 text-[11px] text-slate-500">
           {mode === 'create' ? (
             <>
               <span>直接拍照/拖图将自动创建任务并切入编辑视角</span>
@@ -840,14 +842,14 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                   type="button"
                   disabled={isSubmitting}
                   onClick={() => void handleRequestClose()}
-                  className="rounded-lg border border-white/[0.08] px-3.5 py-1.5 text-[12px] font-semibold text-slate-300 hover:bg-white/[0.08]"
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-[12px] font-semibold text-slate-600 hover:bg-slate-100"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/25 px-4 py-1.5 text-[12px] font-bold text-sky-100 hover:bg-sky-500/35 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-1.5 text-[12px] font-bold text-white shadow-xs hover:bg-sky-500 disabled:opacity-50"
                 >
                   {isSubmitting ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
                   创建任务

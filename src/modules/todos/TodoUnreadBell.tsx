@@ -48,18 +48,18 @@ export const TodoUnreadBell: React.FC<TodoUnreadBellProps> = ({
               ? `${unreadSummary.unreadTotal} 条未读评论`
               : '评论通知（暂无未读）'
         }
-        className={`relative rounded-md p-2 transition-colors ${
+        className={`relative rounded-lg p-2 transition-colors ${
           hasMention
-            ? 'bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+            ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
             : hasUnread
-              ? 'bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
-              : 'text-slate-500 hover:bg-white/[0.08] hover:text-slate-100'
+              ? 'bg-sky-50 text-sky-600 hover:bg-sky-100'
+              : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
         }`}
       >
-        <Bell size={14} />
+        <Bell size={15} />
         {hasUnread && (
           <span
-            className={`absolute -right-0.5 -top-0.5 grid min-h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-black leading-4 shadow ${
+            className={`absolute -right-0.5 -top-0.5 grid min-h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-black leading-4 shadow-sm ring-2 ring-white ${
               hasMention ? 'bg-amber-400 text-slate-950' : 'bg-sky-500 text-white'
             }`}
           >
@@ -69,12 +69,12 @@ export const TodoUnreadBell: React.FC<TodoUnreadBellProps> = ({
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-white/[0.12] bg-[#161a26] shadow-2xl shadow-black/60">
-          <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">
-            <div className="flex items-center gap-1.5 text-[12px] font-bold text-slate-100">
+        <div className="absolute right-[-4.75rem] top-full z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10 sm:right-0">
+          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+            <div className="flex items-center gap-1.5 text-[12px] font-bold text-slate-800">
               <span>未读评论提醒</span>
               {unreadSummary.mentionTotal > 0 && (
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
                   <AtSign size={10} />
                   {unreadSummary.mentionTotal}
                 </span>
@@ -87,7 +87,7 @@ export const TodoUnreadBell: React.FC<TodoUnreadBellProps> = ({
                   onMarkAllRead();
                   setOpen(false);
                 }}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/15"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 hover:bg-sky-50"
               >
                 <CheckCheck size={11} />
                 全部已读
@@ -97,7 +97,7 @@ export const TodoUnreadBell: React.FC<TodoUnreadBellProps> = ({
 
           <div className="max-h-72 overflow-y-auto p-1.5">
             {unreadSummary.items.length === 0 ? (
-              <div className="py-6 text-center text-[11px] text-slate-500">
+              <div className="py-6 text-center text-[11px] text-slate-400">
                 当前没有未读的评论或 @提及
               </div>
             ) : (
@@ -109,25 +109,25 @@ export const TodoUnreadBell: React.FC<TodoUnreadBellProps> = ({
                     setOpen(false);
                     onOpenCard(item.cardId);
                   }}
-                  className="flex w-full flex-col gap-1 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/[0.07]"
+                  className="flex w-full flex-col gap-1 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-slate-50"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[11px] font-bold text-slate-100">
+                    <span className="truncate text-[11px] font-bold text-slate-800">
                       {item.cardTitle}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
                       {item.mentionCount > 0 && (
-                        <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200">
+                        <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-black text-amber-800">
                           @你 {item.mentionCount}
                         </span>
                       )}
-                      <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-sky-200">
+                      <span className="rounded-full bg-sky-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-sky-700">
                         {item.unreadCount}
                       </span>
                     </div>
                   </div>
-                  <div className="truncate text-[11px] text-slate-400">
-                    <span className="font-semibold text-slate-300">{item.latestAuthorName}: </span>
+                  <div className="truncate text-[11px] text-slate-500">
+                    <span className="font-semibold text-slate-700">{item.latestAuthorName}: </span>
                     {item.latestBodyPreview}
                   </div>
                 </button>
@@ -160,13 +160,13 @@ export const TodoCommentNotificationBanner: React.FC<TodoCommentNotificationBann
   return (
     <div className="mx-auto mt-3 flex w-full max-w-[1680px] items-center gap-2 px-4 sm:px-5">
       <div
-        className={`flex flex-1 items-center gap-2.5 rounded-xl border px-3 py-2 text-[11px] ${
+        className={`flex flex-1 items-center gap-2.5 rounded-xl border px-3 py-2 text-[11px] shadow-sm ${
           isMention
-            ? 'border-amber-400/35 bg-amber-500/15 text-amber-100'
-            : 'border-sky-400/30 bg-sky-500/15 text-sky-100'
+            ? 'border-amber-300 bg-amber-50 text-amber-900'
+            : 'border-sky-200 bg-sky-50 text-sky-900'
         }`}
       >
-        <MessageSquare size={14} className={isMention ? 'shrink-0 text-amber-300' : 'shrink-0 text-sky-300'} />
+        <MessageSquare size={14} className={isMention ? 'shrink-0 text-amber-600' : 'shrink-0 text-sky-600'} />
         <button
           type="button"
           onClick={() => {
@@ -184,7 +184,11 @@ export const TodoCommentNotificationBanner: React.FC<TodoCommentNotificationBann
             onOpenCard(notification.cardId);
             onDismiss();
           }}
-          className="shrink-0 rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold hover:bg-white/20"
+          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+            isMention
+              ? 'bg-amber-200/70 text-amber-950 hover:bg-amber-200'
+              : 'bg-sky-200/70 text-sky-950 hover:bg-sky-200'
+          }`}
         >
           查看卡片
         </button>
@@ -192,7 +196,7 @@ export const TodoCommentNotificationBanner: React.FC<TodoCommentNotificationBann
           type="button"
           onClick={onDismiss}
           title="关闭提醒"
-          className="shrink-0 rounded p-0.5 opacity-80 hover:bg-white/15 hover:opacity-100"
+          className="shrink-0 rounded p-0.5 opacity-75 hover:bg-black/5 hover:opacity-100"
         >
           <X size={13} />
         </button>

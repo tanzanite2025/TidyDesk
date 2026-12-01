@@ -100,25 +100,25 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
       onMouseDown={() => onActivateTarget?.()}
       className={
         compact
-          ? 'rounded-lg border border-white/[0.08] bg-slate-950/45 p-3'
-          : 'rounded-xl border border-white/[0.08] bg-white/[0.025] p-4'
+          ? 'rounded-lg border border-slate-200 bg-white p-3'
+          : 'rounded-xl border border-slate-200 bg-white p-4 shadow-xs'
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <ImageIcon size={compact ? 13 : 14} className="text-amber-300" />
-          <span className={`${compact ? 'text-[11px]' : 'text-[12px]'} font-bold text-slate-200`}>
+          <ImageIcon size={compact ? 13 : 14} className="text-amber-500" />
+          <span className={`${compact ? 'text-[11px]' : 'text-[12px]'} font-bold text-slate-800`}>
             {title || (compact ? '子任务多媒体附件' : '多媒体附件专区')}
           </span>
         </div>
-        <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-slate-950/50 p-0.5 text-[11px]">
+        <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
           <button
             type="button"
             onClick={() => setActiveTab('image')}
             className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
               activeTab === 'image'
-                ? 'bg-sky-400/20 text-sky-100'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-white text-sky-700 shadow-xs'
+                : 'text-slate-500 hover:text-slate-800'
             }`}
           >
             <ImageIcon size={12} />
@@ -129,8 +129,8 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
             onClick={() => setActiveTab('video')}
             className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
               activeTab === 'video'
-                ? 'bg-sky-400/20 text-sky-100'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-white text-sky-700 shadow-xs'
+                : 'text-slate-500 hover:text-slate-800'
             }`}
           >
             <Film size={12} />
@@ -151,12 +151,12 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
             onDrop={handleDrop}
             className={`space-y-2.5 rounded-xl border border-dashed px-3.5 py-3 transition-colors ${
               isDragOver
-                ? 'border-sky-400/60 bg-sky-500/10'
-                : 'border-white/[0.12] bg-slate-950/35'
+                ? 'border-sky-400 bg-sky-50'
+                : 'border-slate-300 bg-slate-50/70'
             }`}
           >
             <div className="flex items-center gap-2.5">
-              <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/[0.06] text-sky-300">
+              <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-sky-200 bg-sky-50 text-sky-600">
                 {isUploading ? (
                   <Loader2 size={15} className="animate-spin" />
                 ) : (
@@ -164,7 +164,7 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                 )}
               </div>
               <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-slate-200">
+                <div className="text-[11px] font-semibold text-slate-800">
                   图片上传与采集区（原图无损保留）
                 </div>
                 <div className="text-[10px] text-slate-500">
@@ -206,10 +206,10 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                     type="button"
                     disabled={isUploading}
                     onClick={() => mobileCameraInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-sky-400/25 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/25 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-50"
                     title="调起手机系统原生相机拍照"
                   >
-                    <Smartphone size={12} className="text-sky-300" />
+                    <Smartphone size={12} className="text-sky-600" />
                     手机直拍
                   </button>
                 </>
@@ -219,10 +219,10 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                   type="button"
                   disabled={isUploading}
                   onClick={onOpenCamera}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                   title="调用摄像头拍照"
                 >
-                  <Camera size={12} className="text-sky-300" />
+                  <Camera size={12} className="text-sky-600" />
                   拍照
                 </button>
               )}
@@ -231,10 +231,10 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                   type="button"
                   disabled={isUploading}
                   onClick={onStartSnip}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                   title="框选屏幕截图加入卡片"
                 >
-                  <Scissors size={12} className="text-emerald-300" />
+                  <Scissors size={12} className="text-emerald-600" />
                   截屏
                 </button>
               )}
@@ -248,10 +248,10 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                     fileInputRef.current?.click();
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.1] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                 title="选择图片加入卡片"
               >
-                <ImagePlus size={12} className="text-amber-300" />
+                <ImagePlus size={12} className="text-amber-600" />
                 {capabilities.canUseNativeFileDialog ? '本地选图' : '相册选图'}
               </button>
             </div>
@@ -281,13 +281,13 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                   return (
                     <div
                       key={att.id}
-                      className={`group overflow-hidden rounded-xl border bg-black/40 ${
+                      className={`group overflow-hidden rounded-xl border bg-slate-100 ${
                         isCover
-                          ? 'border-sky-400/60 ring-1 ring-sky-400/30'
-                          : 'border-white/[0.08]'
+                          ? 'border-sky-400 ring-2 ring-sky-200'
+                          : 'border-slate-200'
                       }`}
                     >
-                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-black/50">
+                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
                         <button
                           type="button"
                           onClick={() => {
@@ -321,15 +321,15 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                           )}
                         </button>
 
-                        <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[9px] text-slate-200 backdrop-blur-sm">
+                        <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-slate-900/70 px-1.5 py-0.5 font-mono text-[9px] text-white backdrop-blur-sm">
                           {formatOrientationLabel(att)}
                         </span>
                         {att.syncState && att.syncState !== 'local' && (
                           <span
                             className={`pointer-events-none absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold backdrop-blur-sm ${
                               att.syncState === 'synced'
-                                ? 'bg-emerald-500/80 text-white'
-                                : 'bg-amber-500/80 text-slate-950'
+                                ? 'bg-emerald-600/90 text-white'
+                                : 'bg-amber-500/90 text-white'
                             }`}
                           >
                             {att.syncState === 'synced' ? '已同步' : '待传'}
@@ -337,14 +337,14 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-1 border-t border-white/[0.06] bg-slate-950/85 px-1.5 py-1">
+                      <div className="flex items-center justify-between gap-1 border-t border-slate-200 bg-white px-1.5 py-1">
                         <button
                           type="button"
                           onClick={() => onSetCover(isCover ? null : att.id)}
                           className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-semibold ${
                             isCover
-                              ? 'bg-sky-500/80 text-white'
-                              : 'bg-white/[0.06] text-slate-300 hover:bg-white/15'
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                           }`}
                           title={isCover ? '取消看板封面' : '设为看板封面'}
                         >
@@ -362,8 +362,8 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                             }
                             className={`rounded p-1 ${
                               useContain
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
                             }`}
                             title={
                               useContain
@@ -380,7 +380,7 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                                 onDeleteAttachment(att.id);
                               }
                             }}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-500/70 hover:text-white"
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                             title="删除图片"
                           >
                             <Trash2 size={10} />
@@ -395,11 +395,11 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
           )}
         </div>
       ) : (
-        <div className="mt-3 rounded-xl border border-dashed border-white/[0.1] bg-slate-950/35 px-4 py-6 text-center">
-          <div className="mx-auto grid h-9 w-9 place-items-center rounded-lg bg-white/[0.06] text-slate-300">
+        <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
+          <div className="mx-auto grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500">
             <Film size={16} />
           </div>
-          <div className="mt-2 text-[12px] font-semibold text-slate-200">
+          <div className="mt-2 text-[12px] font-semibold text-slate-800">
             视频附件与播放区（架构已预留扩展）
           </div>
           <div className="mt-1 text-[11px] leading-5 text-slate-500">

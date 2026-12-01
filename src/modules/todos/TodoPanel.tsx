@@ -123,20 +123,42 @@ const TodoPanelInner: React.FC = () => {
     }
   };
 
+  const columnAccent = (columnId: string) => {
+    if (columnId === 'doing') {
+      return {
+        border: 'border-amber-200/80',
+        dot: 'bg-amber-500',
+        count: 'bg-amber-50 text-amber-700'
+      };
+    }
+    if (columnId === 'done') {
+      return {
+        border: 'border-emerald-200/80',
+        dot: 'bg-emerald-500',
+        count: 'bg-emerald-50 text-emerald-700'
+      };
+    }
+    return {
+      border: 'border-sky-200/80',
+      dot: 'bg-sky-500',
+      count: 'bg-sky-50 text-sky-700'
+    };
+  };
+
   return (
     <div
       onDragOver={preventExternalFileNavigation}
       onDrop={preventExternalFileNavigation}
-      className="relative flex h-screen w-full flex-col overflow-hidden bg-[#11131c] text-slate-100"
+      className="relative flex h-screen w-full flex-col overflow-hidden bg-[#f4f6fb] text-slate-800"
     >
       {/* Top Window Header */}
       <div
-        className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5"
+        className="flex items-center justify-between border-b border-slate-200/90 bg-white px-5 py-3.5"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         <div className="min-w-0">
-          <div className="truncate text-[14px] font-black tracking-tight">{board?.title || '待办'}</div>
-          <div className="mt-0.5 text-[10px] uppercase tracking-[0.18em] text-slate-500">
+          <div className="truncate text-[14px] font-black tracking-tight text-slate-900">{board?.title || '待办'}</div>
+          <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
             {counts.open} open / {counts.done} done
           </div>
         </div>
@@ -153,7 +175,7 @@ const TodoPanelInner: React.FC = () => {
             type="button"
             onClick={refreshTodos}
             title="刷新"
-            className="rounded-md p-2 text-slate-500 hover:bg-white/[0.08] hover:text-slate-100"
+            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
           >
             <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
           </button>
@@ -162,7 +184,7 @@ const TodoPanelInner: React.FC = () => {
             onClick={() => nativeClient.isAvailable() && void nativeClient.toolWindows.closeTodo()}
             data-testid="todo-close"
             title="关闭"
-            className="rounded-md p-2 text-slate-500 hover:bg-rose-500/15 hover:text-rose-200"
+            className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
           >
             <X size={14} />
           </button>
@@ -170,7 +192,7 @@ const TodoPanelInner: React.FC = () => {
       </div>
 
       {/* Quick Create Bar + Detailed Modal Create Button (bounded max width for 2K/4K) */}
-      <div className="border-b border-white/[0.08]">
+      <div className="border-b border-slate-200/90 bg-white/80">
         <form
           onSubmit={submitQuickCard}
           className="mx-auto flex w-full max-w-[1680px] flex-wrap items-center gap-2 px-5 py-3"
@@ -178,13 +200,13 @@ const TodoPanelInner: React.FC = () => {
           <input
             value={quickTitle}
             onChange={event => setQuickTitle(event.target.value)}
-            className="h-10 min-w-[200px] flex-1 rounded-lg border border-white/[0.08] bg-white/[0.055] px-3 text-[12px] font-medium text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-300/35"
+            className="h-10 min-w-[200px] flex-1 rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-[12px] font-medium text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400 focus:bg-white"
             placeholder="快速添加一条待办（回车立即建立）..."
           />
           <button
             type="submit"
             disabled={isCreatingQuick || !quickTitle.trim()}
-            className="grid h-10 w-10 place-items-center rounded-lg border border-white/[0.08] bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-40"
+            className="grid h-10 w-10 place-items-center rounded-lg border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
             title="快速添加"
           >
             {isCreatingQuick ? <Loader2 size={15} className="animate-spin" /> : <Plus size={16} />}
@@ -195,7 +217,7 @@ const TodoPanelInner: React.FC = () => {
               setSelectedCardId(null);
               setCreateModalColumnId('todo');
             }}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-sky-400/20 px-3.5 text-[12px] font-bold text-sky-100 hover:bg-sky-400/25"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-500 px-3.5 text-[12px] font-bold text-white shadow-sm hover:bg-sky-600"
           >
             <Plus size={15} />
             新建任务
@@ -211,7 +233,7 @@ const TodoPanelInner: React.FC = () => {
 
       {(boardNotice || error) && (
         <div className="mx-auto mt-3 flex w-full max-w-[1680px] items-center gap-2 px-5">
-          <div className="flex flex-1 items-center gap-2 rounded-lg border border-rose-400/20 bg-rose-500/10 p-3 text-[11px] text-rose-100">
+          <div className="flex flex-1 items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-[11px] text-rose-700">
             <span className="flex-1">{boardNotice || error}</span>
             <button
               type="button"
@@ -229,31 +251,37 @@ const TodoPanelInner: React.FC = () => {
       {/* Responsive Kanban Board Container */}
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
         {!board ? (
-          <div className="grid h-full place-items-center text-[12px] text-slate-500">
-            {isLoading ? <Loader2 className="animate-spin" size={24} /> : '待办数据不可用'}
+          <div className="grid h-full place-items-center text-[12px] text-slate-400">
+            {isLoading ? <Loader2 className="animate-spin text-sky-500" size={24} /> : '待办数据不可用'}
           </div>
         ) : (
           <div className="mx-auto grid min-h-full w-full max-w-[1680px] grid-cols-3 gap-3.5">
             {board.columns.map(column => {
               const columnCards = cardsByColumn[column.id] || [];
+              const accent = columnAccent(column.id);
               return (
                 <section
                   key={column.id}
                   onDragOver={event => event.preventDefault()}
                   onDrop={event => dropOnColumn(event, column)}
-                  className="flex min-w-0 flex-col rounded-xl border border-white/[0.08] bg-white/[0.03]"
+                  className={`flex min-w-0 flex-col rounded-xl border ${accent.border} bg-white/80 shadow-sm`}
                 >
-                  <div className="flex items-center justify-between border-b border-white/[0.06] px-3.5 py-2.5">
-                    <div className="truncate text-[12px] font-bold text-slate-200">{column.title}</div>
+                  <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${accent.dot}`} />
+                      <div className="truncate text-[12px] font-bold text-slate-800">{column.title}</div>
+                    </div>
                     <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[10px] text-slate-500">{columnCards.length}</span>
+                      <span className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${accent.count}`}>
+                        {columnCards.length}
+                      </span>
                       <button
                         type="button"
                         onClick={() => {
                           setSelectedCardId(null);
                           setCreateModalColumnId(column.id);
                         }}
-                        className="rounded p-0.5 text-slate-500 hover:bg-white/[0.08] hover:text-slate-200"
+                        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                         title={`在「${column.title}」中新建任务`}
                       >
                         <Plus size={13} />
