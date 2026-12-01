@@ -27,6 +27,8 @@ pub struct AddTodoAttachmentBytesPayload {
     pub card_id: String,
     #[serde(default)]
     pub subtask_id: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
     pub file_name: String,
     pub bytes: Vec<u8>,
 }
@@ -93,6 +95,289 @@ pub(super) fn normalize_stored_priority(raw: Option<&str>) -> &'static str {
     }
 }
 
+pub(super) fn normalize_todo_tags(raw: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in raw {
+        let cleaned = safe_todo_title(item, "");
+        if cleaned.is_empty() {
+            continue;
+        }
+        let dedupe_key = cleaned.to_lowercase();
+        if seen.insert(dedupe_key) {
+            out.push(cleaned);
+            if out.len() >= 8 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn max_day_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let is_leap =
+                (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+            if is_leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+pub(super) fn parse_todo_due_date_input(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return Err(format!("截止日期格式无效（应为 YYYY-MM-DD）: {trimmed}"));
+    }
+    let year: u32 = trimmed[0..4]
+        .parse()
+        .map_err(|_| format!("截止日期年份无效: {trimmed}"))?;
+    let month: u32 = trimmed[5..7]
+        .parse()
+        .map_err(|_| format!("截止日期月份无效: {trimmed}"))?;
+    let day: u32 = trimmed[8..10]
+        .parse()
+        .map_err(|_| format!("截止日期日期无效: {trimmed}"))?;
+    if !(1970..=2199).contains(&year) || !(1..=12).contains(&month) {
+        return Err(format!("截止日期超出有效范围: {trimmed}"));
+    }
+    let max_day = max_day_in_month(year, month);
+    if !(1..=max_day).contains(&day) {
+        return Err(format!("截止日期天数无效: {trimmed}"));
+    }
+    Ok(Some(format!("{year:04}-{month:02}-{day:02}")))
+}
+
+pub(super) fn normalize_stored_due_date(raw: Option<&str>) -> Option<String> {
+    parse_todo_due_date_input(raw).ok().flatten()
+}
+
+pub(super) fn parse_todo_due_time_input(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let mut parts = trimmed.split(':');
+    let (Some(h_str), Some(m_str), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(format!("提醒时间格式无效（应为 HH:mm）: {trimmed}"));
+    };
+    let hour: u32 = h_str
+        .parse()
+        .map_err(|_| format!("提醒时间小时无效: {trimmed}"))?;
+    let minute: u32 = m_str
+        .parse()
+        .map_err(|_| format!("提醒时间分钟无效: {trimmed}"))?;
+    if hour > 23 || minute > 59 {
+        return Err(format!("提醒时间超出有效范围: {trimmed}"));
+    }
+    Ok(Some(format!("{hour:02}:{minute:02}")))
+}
+
+pub(super) fn normalize_stored_due_time(raw: Option<&str>) -> Option<String> {
+    parse_todo_due_time_input(raw).ok().flatten()
+}
+
+pub(super) fn parse_todo_recurrence_input(raw: Option<&str>) -> Result<&'static str, String> {
+    let Some(raw) = raw else {
+        return Ok("none");
+    };
+    let normalized = raw.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "" | "none" => Ok("none"),
+        "daily" => Ok("daily"),
+        "weekly" => Ok("weekly"),
+        "monthly" => Ok("monthly"),
+        _ => Err(format!(
+            "不支持的重复周期 ({normalized})，仅支持 none / daily / weekly / monthly"
+        )),
+    }
+}
+
+pub(super) fn normalize_stored_recurrence(raw: Option<&str>) -> &'static str {
+    parse_todo_recurrence_input(raw).unwrap_or("none")
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(z: i64) -> (u32, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + i64::from(m <= 2);
+    (year as u32, m as u32, d as u32)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn current_local_date_and_hm() -> (String, u32) {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SysTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    extern "system" {
+        fn GetLocalTime(lp_system_time: *mut SysTime);
+    }
+    let mut st = SysTime::default();
+    unsafe {
+        GetLocalTime(&mut st);
+    }
+    let date = format!("{:04}-{:02}-{:02}", st.year, st.month, st.day);
+    let minutes = u32::from(st.hour) * 60 + u32::from(st.minute);
+    (date, minutes)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn current_local_date_and_hm() -> (String, u32) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    let rem_secs = secs.rem_euclid(86_400) as u32;
+    let (y, m, d) = civil_from_days(days);
+    (format!("{y:04}-{m:02}-{d:02}"), rem_secs / 60)
+}
+
+pub(super) fn advance_due_date_by_recurrence(
+    base_due_date: Option<&str>,
+    recurrence: &str,
+    today_iso: &str,
+) -> String {
+    let seed = normalize_stored_due_date(base_due_date).unwrap_or_else(|| {
+        normalize_stored_due_date(Some(today_iso)).unwrap_or_else(|| "2026-01-01".to_string())
+    });
+    let year: i64 = seed[0..4].parse().unwrap_or(2026);
+    let month: i64 = seed[5..7].parse().unwrap_or(1);
+    let day: i64 = seed[8..10].parse().unwrap_or(1);
+
+    match recurrence {
+        "daily" => {
+            let next_days = days_from_civil(year, month, day) + 1;
+            let (ny, nm, nd) = civil_from_days(next_days);
+            format!("{ny:04}-{nm:02}-{nd:02}")
+        }
+        "weekly" => {
+            let next_days = days_from_civil(year, month, day) + 7;
+            let (ny, nm, nd) = civil_from_days(next_days);
+            format!("{ny:04}-{nm:02}-{nd:02}")
+        }
+        "monthly" => {
+            let (ny, nm) = if month == 12 {
+                ((year + 1) as u32, 1u32)
+            } else {
+                (year as u32, (month + 1) as u32)
+            };
+            let max_day = max_day_in_month(ny, nm);
+            let nd = (day as u32).clamp(1, max_day);
+            format!("{ny:04}-{nm:02}-{nd:02}")
+        }
+        _ => seed,
+    }
+}
+
+pub(super) fn build_recurring_followup_card(
+    source: &Value,
+    index: &Value,
+    next_due_date: &str,
+    actor_id: &str,
+    now: &str,
+) -> Value {
+    let next_id = create_todo_id("card");
+    let next_position = column_position_for_prepend(index, "todo");
+    let subtasks: Vec<Value> = source["subtasks"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| !is_subtask_deleted(item))
+                .enumerate()
+                .map(|(idx, item)| {
+                    json!({
+                        "id": create_todo_id("sub"),
+                        "title": item["title"],
+                        "completed": false,
+                        "position": initial_rank(idx),
+                        "attachments": [],
+                        "deletedAt": Value::Null,
+                        "createdAt": now,
+                        "updatedAt": now,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    json!({
+        "id": next_id,
+        "boardId": source["boardId"],
+        "columnId": "todo",
+        "title": source["title"],
+        "priority": normalize_stored_priority(source["priority"].as_str()),
+        "dueDate": next_due_date,
+        "dueTime": source.get("dueTime").cloned().unwrap_or(Value::Null),
+        "recurrence": normalize_stored_recurrence(source["recurrence"].as_str()),
+        "recurrenceSpawnedCardId": Value::Null,
+        "assigneeId": source.get("assigneeId").cloned().unwrap_or(Value::Null),
+        "assigneeName": source.get("assigneeName").cloned().unwrap_or(Value::Null),
+        "tags": source["tags"],
+        "archived": false,
+        "subtasks": subtasks,
+        "attachments": [],
+        "coverAttachmentId": Value::Null,
+        "position": next_position,
+        "revision": 1,
+        "updatedBy": actor_id,
+        "deletedAt": Value::Null,
+        "createdAt": now,
+        "updatedAt": now,
+    })
+}
+
+pub(super) fn normalize_optional_actor_text(raw: Option<&str>, max_chars: usize) -> Option<String> {
+    let text = raw?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    Some(text.chars().take(max_chars).collect())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateTodoCardPayload {
@@ -100,6 +385,12 @@ pub struct CreateTodoCardPayload {
     pub content: Option<String>,
     pub column_id: Option<String>,
     pub priority: Option<String>,
+    pub due_date: Option<String>,
+    pub due_time: Option<String>,
+    pub recurrence: Option<String>,
+    pub assignee_id: Option<String>,
+    pub assignee_name: Option<String>,
+    pub tags: Option<Vec<String>>,
     pub subtasks: Option<Vec<TodoSubtaskInput>>,
 }
 
@@ -111,6 +402,11 @@ pub struct UpdateTodoCardPayload {
     pub content: Option<String>,
     pub column_id: Option<String>,
     pub priority: Option<String>,
+    pub due_date: Option<String>,
+    pub due_time: Option<String>,
+    pub recurrence: Option<String>,
+    pub assignee_id: Option<String>,
+    pub assignee_name: Option<String>,
     pub tags: Option<Vec<String>>,
     pub archived: Option<bool>,
     pub subtasks: Option<Vec<TodoSubtaskInput>>,
@@ -272,6 +568,33 @@ pub(super) fn normalize_todo_index(index: Value) -> Value {
 
             let priority =
                 normalize_stored_priority(card_obj.get("priority").and_then(Value::as_str));
+            let due_date =
+                normalize_stored_due_date(card_obj.get("dueDate").and_then(Value::as_str));
+            let due_time = if due_date.is_some() {
+                normalize_stored_due_time(card_obj.get("dueTime").and_then(Value::as_str))
+            } else {
+                None
+            };
+            let recurrence =
+                normalize_stored_recurrence(card_obj.get("recurrence").and_then(Value::as_str));
+            let recurrence_spawned_id = card_obj
+                .get("recurrenceSpawnedCardId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string);
+            let assignee_id = normalize_optional_actor_text(
+                card_obj.get("assigneeId").and_then(Value::as_str),
+                80,
+            );
+            let assignee_name = if assignee_id.is_some() {
+                normalize_optional_actor_text(
+                    card_obj.get("assigneeName").and_then(Value::as_str),
+                    80,
+                )
+            } else {
+                None
+            };
 
             let mut next_card = card_obj.clone();
             next_card.insert("id".to_string(), json!(id));
@@ -279,6 +602,29 @@ pub(super) fn normalize_todo_index(index: Value) -> Value {
             next_card.insert("columnId".to_string(), json!(column_id));
             next_card.insert("title".to_string(), json!(title));
             next_card.insert("priority".to_string(), json!(priority));
+            next_card.insert(
+                "dueDate".to_string(),
+                due_date.map(|v| json!(v)).unwrap_or(Value::Null),
+            );
+            next_card.insert(
+                "dueTime".to_string(),
+                due_time.map(|v| json!(v)).unwrap_or(Value::Null),
+            );
+            next_card.insert("recurrence".to_string(), json!(recurrence));
+            next_card.insert(
+                "recurrenceSpawnedCardId".to_string(),
+                recurrence_spawned_id
+                    .map(|v| json!(v))
+                    .unwrap_or(Value::Null),
+            );
+            next_card.insert(
+                "assigneeId".to_string(),
+                assignee_id.map(|v| json!(v)).unwrap_or(Value::Null),
+            );
+            next_card.insert(
+                "assigneeName".to_string(),
+                assignee_name.map(|v| json!(v)).unwrap_or(Value::Null),
+            );
             next_card.insert("tags".to_string(), Value::Array(tags));
             next_card.insert("archived".to_string(), json!(archived));
             next_card.insert("subtasks".to_string(), Value::Array(subtasks));
@@ -1103,5 +1449,105 @@ mod tests {
         let normalized = normalize_todo_index(index);
         assert_eq!(normalized["cards"][0]["priority"], json!("urgent"));
         assert_eq!(normalized["cards"][1]["priority"], json!("normal"));
+    }
+
+    #[test]
+    fn tag_normalization_deduplicates_trims_and_caps_at_eight() {
+        let raw = vec![
+            "  前端 ".to_string(),
+            "".to_string(),
+            "   ".to_string(),
+            "UI".to_string(),
+            "ui".to_string(),
+            "Bug".to_string(),
+            "T4".to_string(),
+            "T5".to_string(),
+            "T6".to_string(),
+            "T7".to_string(),
+            "T8".to_string(),
+            "T9-overflow".to_string(),
+        ];
+        assert_eq!(
+            normalize_todo_tags(&raw),
+            vec!["前端", "UI", "Bug", "T4", "T5", "T6", "T7", "T8"]
+        );
+    }
+
+    #[test]
+    fn due_date_validation_enforces_calendar_bounds() {
+        assert_eq!(parse_todo_due_date_input(None).unwrap(), None);
+        assert_eq!(parse_todo_due_date_input(Some("  ")).unwrap(), None);
+        assert_eq!(
+            parse_todo_due_date_input(Some("2026-12-05"))
+                .unwrap()
+                .as_deref(),
+            Some("2026-12-05")
+        );
+        assert_eq!(
+            parse_todo_due_date_input(Some("2024-02-29"))
+                .unwrap()
+                .as_deref(),
+            Some("2024-02-29")
+        );
+        assert!(parse_todo_due_date_input(Some("2026-02-29")).is_err());
+        assert!(parse_todo_due_date_input(Some("2026-13-01")).is_err());
+        assert!(parse_todo_due_date_input(Some("bad-date")).is_err());
+    }
+
+    #[test]
+    fn due_time_and_recurrence_calendar_helpers_work_cleanly() {
+        assert_eq!(parse_todo_due_time_input(None).unwrap(), None);
+        assert_eq!(parse_todo_due_time_input(Some("  ")).unwrap(), None);
+        assert_eq!(
+            parse_todo_due_time_input(Some("9:5")).unwrap().as_deref(),
+            Some("09:05")
+        );
+        assert!(parse_todo_due_time_input(Some("24:00")).is_err());
+        assert!(parse_todo_due_time_input(Some("12:60")).is_err());
+
+        assert_eq!(parse_todo_recurrence_input(None).unwrap(), "none");
+        assert_eq!(
+            parse_todo_recurrence_input(Some("WEEKLY")).unwrap(),
+            "weekly"
+        );
+        assert!(parse_todo_recurrence_input(Some("yearly")).is_err());
+
+        // Leap year & month-end clamping
+        assert_eq!(
+            advance_due_date_by_recurrence(Some("2024-01-31"), "monthly", "2024-01-31"),
+            "2024-02-29"
+        );
+        assert_eq!(
+            advance_due_date_by_recurrence(Some("2026-01-31"), "monthly", "2026-01-31"),
+            "2026-02-28"
+        );
+        assert_eq!(
+            advance_due_date_by_recurrence(Some("2026-12-31"), "daily", "2026-12-31"),
+            "2027-01-01"
+        );
+        assert_eq!(
+            advance_due_date_by_recurrence(Some("2026-12-28"), "weekly", "2026-12-28"),
+            "2027-01-04"
+        );
+
+        let index = create_default_todo_index();
+        let src = json!({
+            "boardId": "default-board",
+            "title": "周会纪要",
+            "priority": "high",
+            "dueDate": "2026-12-02",
+            "dueTime": "10:00",
+            "recurrence": "weekly",
+            "assigneeId": "alice",
+            "assigneeName": "Alice",
+            "tags": ["会议"],
+            "subtasks": [{ "id": "sub-1", "title": "发纪要", "completed": true }]
+        });
+        let next = build_recurring_followup_card(&src, &index, "2026-12-09", "alice", "2000");
+        assert_eq!(next["columnId"], json!("todo"));
+        assert_eq!(next["dueDate"], json!("2026-12-09"));
+        assert_eq!(next["dueTime"], json!("10:00"));
+        assert_eq!(next["recurrence"], json!("weekly"));
+        assert_eq!(next["subtasks"][0]["completed"], json!(false));
     }
 }

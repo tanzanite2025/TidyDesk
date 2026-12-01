@@ -673,7 +673,7 @@ pub async fn updates_install(
     let expected_labels: HashSet<String> = app
         .webview_windows()
         .keys()
-        .filter(|label| *label == "capture" || label.starts_with("sticky-"))
+        .filter(|label| *label == "todos" || *label == "capture" || label.starts_with("sticky-"))
         .cloned()
         .collect();
     if let Some(request_id) = state.prepare_ack.begin(expected_labels) {

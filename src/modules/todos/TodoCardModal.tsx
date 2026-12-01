@@ -1,18 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   Bold,
+  Calendar,
   Check,
   CheckSquare,
+  Clock,
   Edit3,
   Eye,
   FileText,
+  FileUp,
   Heading1,
   Italic,
   Link,
   List,
   Loader2,
+  Plus,
+  Repeat,
   Table2,
+  Tag,
   Trash2,
+  User,
   X
 } from 'lucide-react';
 import { useTodos } from '../../context/TodoContext';
@@ -21,11 +29,36 @@ import type {
   TodoAttachmentPreviewMode,
   TodoCard,
   TodoPriority,
-  TodoSubtask
+  TodoRecurrence,
+  TodoSubtask,
+  WorkspaceMemberInfo
 } from '../../types/todo';
+import {
+  evaluateDueDateBadge,
+  localIsoDate,
+  normalizeDueDateInput,
+  normalizeDueTimeInput,
+  normalizeTodoRecurrence,
+  TODO_RECURRENCE_OPTIONS
+} from './dueAndAssignee';
+import { draftScopeFromSession, timestampNumber } from '../notes/utils';
+import {
+  hasMeaningfulCreateDraft,
+  isSupportedImportTextFile,
+  MAX_IMPORTABLE_TEXT_BYTES,
+  mergeImportedDocumentIntoContent,
+  TodoCardLocalDraft,
+  todoCardDraftStorageKey
+} from './cardDraft';
 import { MarkdownPreview } from './MarkdownPreview';
 import { getTodoPriorityMeta, normalizeTodoPriority, TODO_PRIORITY_OPTIONS } from './priority';
-import { isAttachmentFileOversized, isImageFile } from './mediaUtils';
+import { collectBoardTags, getTodoTagBadgeClass, normalizeTodoTags } from './tagsAndFilter';
+import {
+  isAllowedDocumentFile,
+  isAttachmentFileOversized,
+  isDocumentFileOversized,
+  isImageFile
+} from './mediaUtils';
 import { TodoAttachmentsSection } from './TodoAttachmentsSection';
 import { TodoCameraModal } from './TodoCameraModal';
 import { clearCommentDraftCache, TodoCommentsSection } from './TodoCommentsSection';
@@ -37,7 +70,8 @@ const MarkdownToolbar: React.FC<{
   mode: EditorMode;
   onModeChange: (mode: EditorMode) => void;
   onInsert: (before: string, after?: string, placeholder?: string) => void;
-}> = ({ mode, onModeChange, onInsert }) => (
+  onPickImportText: () => void;
+}> = ({ mode, onModeChange, onInsert, onPickImportText }) => (
   <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50/90 px-3 py-1.5">
     <button
       type="button"
@@ -95,6 +129,15 @@ const MarkdownToolbar: React.FC<{
     >
       <Table2 size={14} />
     </button>
+    <button
+      type="button"
+      title="导入本地 .md / .txt / .csv 文本到正文"
+      onClick={onPickImportText}
+      className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+    >
+      <FileUp size={12} />
+      导入文本
+    </button>
     <div className="ml-auto flex rounded-md border border-slate-200 bg-slate-200/60 p-0.5">
       <button
         type="button"
@@ -128,6 +171,7 @@ interface TodoCardModalProps {
   mode: 'create' | 'detail';
   defaultColumnId?: string;
   selectedCardSummary: TodoCard | null;
+  onRegisterPrepareFlush?: (fn: (() => Promise<void>) | null) => void;
   onSwitchToDetail: (cardId: string) => void;
   onClose: () => void;
 }
@@ -140,25 +184,35 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   mode,
   defaultColumnId = 'todo',
   selectedCardSummary,
+  onRegisterPrepareFlush,
   onSwitchToDetail,
   onClose
 }) => {
   const {
     board,
+    cards,
     isUploadingAttachment,
     error: contextError,
     createCard,
     updateCard,
     deleteCard,
+    setCardArchived,
     moveCard,
     getCardDetail,
     addAttachmentBytes,
     pickAndAddAttachment,
+    pickAndAddFileAttachment,
+    openOrDownloadAttachment,
     deleteAttachment,
     setCardCover,
     updateAttachmentMeta,
     startSnipForCard,
     markCardCommentsRead,
+    listWorkspaceMembers,
+    getAccountSession,
+    loadCardDraft,
+    saveCardDraft,
+    removeCardDraft,
     clearError
   } = useTodos();
 
@@ -170,6 +224,14 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   const [title, setTitle] = useState('');
   const [columnId, setColumnId] = useState(defaultColumnId);
   const [priority, setPriority] = useState<TodoPriority>('normal');
+  const [dueDate, setDueDate] = useState<string>('');
+  const [dueTime, setDueTime] = useState<string>('');
+  const [recurrence, setRecurrence] = useState<TodoRecurrence>('none');
+  const [assigneeId, setAssigneeId] = useState<string>('');
+  const [assigneeName, setAssigneeName] = useState<string>('');
+  const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMemberInfo[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
   const [content, setContent] = useState('');
   const [subtasks, setSubtasks] = useState<TodoSubtask[]>([]);
   const [editorMode, setEditorMode] = useState<EditorMode>('write');
@@ -181,19 +243,201 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   const [activeMediaSubtaskId, setActiveMediaSubtaskId] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const importTextInputRef = useRef<HTMLInputElement | null>(null);
+  const draftScopeRef = useRef('local:default');
   const draftRef = useRef({ cardId: null as string | null, title: '', content: '' });
+  const formSnapshotRef = useRef({
+    columnId: defaultColumnId,
+    priority: 'normal' as TodoPriority,
+    dueDate: '',
+    dueTime: '',
+    recurrence: 'none' as TodoRecurrence,
+    assigneeId: '',
+    assigneeName: '',
+    tags: [] as string[],
+    subtasks: [] as TodoSubtask[]
+  });
+  formSnapshotRef.current = {
+    columnId,
+    priority,
+    dueDate,
+    dueTime,
+    recurrence,
+    assigneeId,
+    assigneeName,
+    tags,
+    subtasks
+  };
+  const createDraftHydratedRef = useRef(false);
+  const draftSyncTimerRef = useRef<number | null>(null);
   const isDirtyRef = useRef(false);
   isDirtyRef.current = isDirty;
   const subtaskSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingSubtaskSavesRef = useRef(0);
 
+  const buildDraftPayload = useCallback(
+    (cardId: string | null, nextTitle: string, nextContent: string): TodoCardLocalDraft => {
+      const snap = formSnapshotRef.current;
+      if (cardId === null) {
+        return {
+          cardId: null,
+          title: nextTitle,
+          content: nextContent,
+          columnId: snap.columnId,
+          priority: snap.priority,
+          dueDate: snap.dueDate,
+          dueTime: snap.dueTime,
+          recurrence: snap.recurrence,
+          assigneeId: snap.assigneeId,
+          assigneeName: snap.assigneeName,
+          tags: snap.tags,
+          subtasks: snap.subtasks,
+          savedAt: Date.now()
+        };
+      }
+      return {
+        cardId,
+        title: nextTitle,
+        content: nextContent,
+        savedAt: Date.now()
+      };
+    },
+    []
+  );
+
+  const persistLocalCardDraft = useCallback(
+    (cardId: string | null, nextTitle: string, nextContent: string, immediate = false) => {
+      if (draftSyncTimerRef.current !== null) {
+        window.clearTimeout(draftSyncTimerRef.current);
+        draftSyncTimerRef.current = null;
+      }
+      const target = cardId ?? 'create';
+      const key = todoCardDraftStorageKey(draftScopeRef.current, target);
+      const payload = buildDraftPayload(cardId, nextTitle, nextContent);
+      try {
+        if (!cardId && !hasMeaningfulCreateDraft(payload)) {
+          localStorage.removeItem(key);
+          void removeCardDraft(draftScopeRef.current, null);
+          return;
+        }
+        localStorage.setItem(key, JSON.stringify(payload));
+      } catch (err) {
+        console.warn('[TIDYDESK][TODO_MODAL] Failed writing local card draft:', err);
+      }
+      if (immediate) {
+        void saveCardDraft(draftScopeRef.current, cardId, payload);
+      } else {
+        draftSyncTimerRef.current = window.setTimeout(() => {
+          draftSyncTimerRef.current = null;
+          void saveCardDraft(draftScopeRef.current, cardId, payload);
+        }, 250);
+      }
+    },
+    [buildDraftPayload, removeCardDraft, saveCardDraft]
+  );
+
+  const clearLocalCardDraft = useCallback(
+    (cardId: string | null) => {
+      if (draftSyncTimerRef.current !== null) {
+        window.clearTimeout(draftSyncTimerRef.current);
+        draftSyncTimerRef.current = null;
+      }
+      void removeCardDraft(draftScopeRef.current, cardId);
+    },
+    [removeCardDraft]
+  );
+
+  const suggestedTags = useMemo(() => {
+    const existingSet = new Set(tags.map(t => t.toLowerCase()));
+    return collectBoardTags(cards)
+      .filter(tag => !existingSet.has(tag.toLowerCase()))
+      .slice(0, 5);
+  }, [cards, tags]);
+
+  useEffect(() => {
+    let disposed = false;
+    void getAccountSession()
+      .then(async snap => {
+        if (disposed || !snap) return;
+        draftScopeRef.current = draftScopeFromSession(snap);
+        if (mode === 'create') {
+          try {
+            const recoveredCreate = await loadCardDraft(draftScopeRef.current, null);
+            const currentInFlight = hasMeaningfulCreateDraft({
+              title: draftRef.current.title,
+              content: draftRef.current.content,
+              tags: formSnapshotRef.current.tags,
+              subtasks: formSnapshotRef.current.subtasks,
+              dueDate: formSnapshotRef.current.dueDate,
+              assigneeId: formSnapshotRef.current.assigneeId
+            });
+            if (
+              !disposed &&
+              recoveredCreate &&
+              hasMeaningfulCreateDraft(recoveredCreate) &&
+              !currentInFlight
+            ) {
+              setTitle(recoveredCreate.title);
+              setContent(recoveredCreate.content);
+              if (recoveredCreate.columnId) setColumnId(recoveredCreate.columnId);
+              if (recoveredCreate.priority) setPriority(recoveredCreate.priority);
+              if (recoveredCreate.dueDate !== undefined) setDueDate(recoveredCreate.dueDate);
+              if (recoveredCreate.dueTime !== undefined) setDueTime(recoveredCreate.dueTime);
+              if (recoveredCreate.recurrence) setRecurrence(recoveredCreate.recurrence);
+              if (recoveredCreate.assigneeId !== undefined) {
+                setAssigneeId(recoveredCreate.assigneeId);
+              }
+              if (recoveredCreate.assigneeName !== undefined) {
+                setAssigneeName(recoveredCreate.assigneeName);
+              }
+              if (recoveredCreate.tags) setTags(normalizeTodoTags(recoveredCreate.tags));
+              if (recoveredCreate.subtasks) setSubtasks(recoveredCreate.subtasks);
+              setModalNotice('已自动恢复上次未保存的新建草稿（含完整表单元数据）');
+            }
+          } catch (err) {
+            console.warn('[TIDYDESK][TODO_MODAL] Discarding invalid create draft:', err);
+            clearLocalCardDraft(null);
+          } finally {
+            if (!disposed) {
+              createDraftHydratedRef.current = true;
+            }
+          }
+        }
+        if (snap.authMode !== 'account') {
+          if (!disposed) setWorkspaceMembers([]);
+          return;
+        }
+        const members = await listWorkspaceMembers(snap.workspaceId).catch(() => []);
+        if (!disposed) {
+          setWorkspaceMembers(members);
+        }
+      })
+      .catch(() => {
+        if (!disposed) {
+          if (mode === 'create') createDraftHydratedRef.current = true;
+          setWorkspaceMembers([]);
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [clearLocalCardDraft, getAccountSession, listWorkspaceMembers, loadCardDraft, mode]);
+
   // Reset form when entering Create mode
   useEffect(() => {
     if (mode !== 'create') return;
+    createDraftHydratedRef.current = false;
     setDetailCard(null);
     setTitle('');
     setColumnId(defaultColumnId);
     setPriority('normal');
+    setDueDate('');
+    setDueTime('');
+    setRecurrence('none');
+    setAssigneeId('');
+    setAssigneeName('');
+    setTags([]);
+    setTagInput('');
     setContent('');
     setSubtasks([]);
     setEditorMode('write');
@@ -203,16 +447,37 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     setActiveMediaSubtaskId(null);
   }, [defaultColumnId, mode]);
 
+  // Persist full-form create draft automatically once hydration check completes
+  useEffect(() => {
+    if (mode !== 'create' || !createDraftHydratedRef.current) return;
+    persistLocalCardDraft(null, title, content);
+  }, [
+    assigneeId,
+    assigneeName,
+    columnId,
+    content,
+    dueDate,
+    dueTime,
+    mode,
+    persistLocalCardDraft,
+    priority,
+    recurrence,
+    subtasks,
+    tags,
+    title
+  ]);
+
   const saveDetailDraft = useCallback(
     async (cardId: string, nextTitle: string, nextContent: string) => {
       const saved = await updateCard({ id: cardId, title: nextTitle, content: nextContent });
       const latest = draftRef.current;
       if (saved && latest.cardId === cardId && latest.title === nextTitle && latest.content === nextContent) {
         setIsDirty(false);
+        clearLocalCardDraft(cardId);
       }
       return saved;
     },
-    [updateCard]
+    [clearLocalCardDraft, updateCard]
   );
 
   // Hydrate Detail mode whenever cardId or card revision changes (Single Source of Truth)
@@ -230,6 +495,13 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
       setTitle(selectedCardSummary.title);
       setColumnId(selectedCardSummary.columnId);
       setPriority(normalizeTodoPriority(selectedCardSummary.priority));
+      setDueDate(normalizeDueDateInput(selectedCardSummary.dueDate) ?? '');
+      setDueTime(normalizeDueTimeInput(selectedCardSummary.dueTime) ?? '');
+      setRecurrence(normalizeTodoRecurrence(selectedCardSummary.recurrence));
+      setAssigneeId(selectedCardSummary.assigneeId ?? '');
+      setAssigneeName(selectedCardSummary.assigneeName ?? '');
+      setTags(normalizeTodoTags(selectedCardSummary.tags));
+      setTagInput('');
       setContent(selectedCardSummary.content ?? '');
       setSubtasks([]);
       setEditorMode('write');
@@ -242,22 +514,50 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     let disposed = false;
     setIsLoadingDetail(prev => prev || detailCard?.id !== selectedCardSummary.id);
     void getCardDetail(selectedCardSummary.id)
-      .then(detail => {
+      .then(async detail => {
         if (disposed || !detail) return;
         const isInitialHydrate = detailCard?.id !== detail.id;
         setDetailCard(detail);
         if (isInitialHydrate) {
-          setTitle(detail.title);
-          setContent(detail.content ?? '');
+          let nextTitle = detail.title;
+          let nextContent = detail.content ?? '';
+          let recovered = false;
+          try {
+            const localDraft = await loadCardDraft(draftScopeRef.current, detail.id);
+            if (
+              !disposed &&
+              localDraft &&
+              localDraft.savedAt > timestampNumber(detail.updatedAt) &&
+              (localDraft.title !== detail.title || localDraft.content !== (detail.content ?? ''))
+            ) {
+              nextTitle = localDraft.title;
+              nextContent = localDraft.content;
+              recovered = true;
+            } else if (localDraft) {
+              clearLocalCardDraft(detail.id);
+            }
+          } catch (err) {
+            console.warn('[TIDYDESK][TODO_MODAL] Discarding corrupt detail draft:', err);
+            clearLocalCardDraft(detail.id);
+          }
+          if (disposed) return;
+          setTitle(nextTitle);
+          setContent(nextContent);
           setEditorMode('write');
-          setIsDirty(false);
-          setModalNotice(null);
+          setIsDirty(recovered);
+          setModalNotice(recovered ? '已自动恢复上次未落盘的编辑草稿' : null);
         } else if (!isDirtyRef.current) {
           setTitle(detail.title);
           setContent(detail.content ?? '');
         }
         setColumnId(detail.columnId);
         setPriority(normalizeTodoPriority(detail.priority));
+        setDueDate(normalizeDueDateInput(detail.dueDate) ?? '');
+        setDueTime(normalizeDueTimeInput(detail.dueTime) ?? '');
+        setRecurrence(normalizeTodoRecurrence(detail.recurrence));
+        setAssigneeId(detail.assigneeId ?? '');
+        setAssigneeName(detail.assigneeName ?? '');
+        setTags(normalizeTodoTags(detail.tags));
         if (isInitialHydrate || pendingSubtaskSavesRef.current === 0) {
           setSubtasks(detail.subtasks || []);
         }
@@ -270,8 +570,10 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
       disposed = true;
     };
   }, [
+    clearLocalCardDraft,
     detailCard?.id,
     getCardDetail,
+    loadCardDraft,
     mode,
     saveDetailDraft,
     selectedCardSummary?.id,
@@ -324,24 +626,48 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     return () => window.clearTimeout(timer);
   }, [activeCard, content, isDirty, mode, saveDetailDraft, title]);
 
-  // Flush unsaved draft when window hides (e.g., user clicks window close button or minimizes)
+  // Flush unsaved draft when window hides, unloads, or app prepares for update
   useEffect(() => {
-    const onVisibilityChange = () => {
-      if (document.hidden && mode === 'detail' && activeCard && isDirty) {
-        void saveDetailDraft(activeCard.id, title, content);
+    const flushPendingBeforeExit = async () => {
+      if (mode === 'detail' && activeCard && isDirtyRef.current) {
+        await saveDetailDraft(activeCard.id, draftRef.current.title, draftRef.current.content);
+      } else if (mode === 'create') {
+        persistLocalCardDraft(null, draftRef.current.title, draftRef.current.content, true);
       }
     };
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        void flushPendingBeforeExit();
+      }
+    };
+    const onBeforeUnload = () => {
+      void flushPendingBeforeExit();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [activeCard, content, isDirty, mode, saveDetailDraft, title]);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    onRegisterPrepareFlush?.(flushPendingBeforeExit);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      onRegisterPrepareFlush?.(null);
+    };
+  }, [activeCard, mode, onRegisterPrepareFlush, persistLocalCardDraft, saveDetailDraft]);
 
   const handleRequestClose = async () => {
     if (isSubmitting) return;
     if (mode === 'create') {
-      const hasDraft = Boolean(title.trim() || content.trim() || subtasks.length > 0);
+      const hasDraft = hasMeaningfulCreateDraft({
+        title,
+        content,
+        tags,
+        subtasks,
+        dueDate,
+        assigneeId
+      });
       if (hasDraft && !confirm('当前新建任务尚未保存，确定放弃并关闭吗？')) {
         return;
       }
+      clearLocalCardDraft(null);
       onClose();
       return;
     }
@@ -364,17 +690,99 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     onClose();
   };
 
+  const commitTags = (nextRaw: string[]) => {
+    const normalized = normalizeTodoTags(nextRaw);
+    setTags(normalized);
+    if (mode === 'detail' && activeCard) {
+      void updateCard({ id: activeCard.id, tags: normalized });
+    }
+  };
+
+  const handleAddTagsFromInput = (rawText = tagInput) => {
+    const candidates = rawText
+      .split(/[,，\n]/)
+      .map(item => item.trim())
+      .filter(Boolean);
+    if (candidates.length === 0) return;
+    commitTags([...tags, ...candidates]);
+    setTagInput('');
+  };
+
+  const handleRemoveTag = (targetTag: string) => {
+    commitTags(tags.filter(item => item !== targetTag));
+  };
+
+  const commitDueDate = (rawNext: string) => {
+    const clean = rawNext.trim() ? normalizeDueDateInput(rawNext) : null;
+    if (rawNext.trim() && !clean) return;
+    setDueDate(clean ?? '');
+    if (!clean) {
+      setDueTime('');
+    }
+    if (mode === 'detail' && activeCard) {
+      void updateCard({
+        id: activeCard.id,
+        dueDate: clean ?? '',
+        ...(clean ? {} : { dueTime: '' })
+      });
+    }
+  };
+
+  const commitDueTime = (rawTime: string) => {
+    const clean = rawTime.trim() ? normalizeDueTimeInput(rawTime) : null;
+    if (rawTime.trim() && !clean) return;
+    setDueTime(clean ?? '');
+    if (mode === 'detail' && activeCard) {
+      void updateCard({ id: activeCard.id, dueTime: clean ?? '' });
+    }
+  };
+
+  const commitRecurrence = (rawNext: string) => {
+    const nextRec = normalizeTodoRecurrence(rawNext);
+    setRecurrence(nextRec);
+    if (mode === 'detail' && activeCard) {
+      void updateCard({ id: activeCard.id, recurrence: nextRec });
+    }
+  };
+
+  const commitAssignee = (nextUserId: string) => {
+    const member = workspaceMembers.find(m => m.userId === nextUserId);
+    const nextName = member ? member.displayName || member.userId : '';
+    setAssigneeId(nextUserId);
+    setAssigneeName(nextName);
+    if (mode === 'detail' && activeCard) {
+      void updateCard({
+        id: activeCard.id,
+        assigneeId: nextUserId,
+        assigneeName: nextName
+      });
+    }
+  };
+
   const materializeCreateCard = async (): Promise<TodoCard | null> => {
     if (isSubmitting) return null;
     setIsSubmitting(true);
     setModalNotice(null);
     clearError();
     try {
+      const pendingInlineTags = tagInput
+        .split(/[,，\n]/)
+        .map(item => item.trim())
+        .filter(Boolean);
+      const finalTags = normalizeTodoTags([...tags, ...pendingInlineTags]);
+      const finalDueDate = normalizeDueDateInput(dueDate);
+      const finalDueTime = finalDueDate ? normalizeDueTimeInput(dueTime) : null;
       const created = await createCard({
         title: title.trim() || '新待办',
         content,
         columnId,
         priority,
+        dueDate: finalDueDate,
+        dueTime: finalDueTime,
+        recurrence,
+        assigneeId: assigneeId.trim() || null,
+        assigneeName: assigneeId.trim() ? assigneeName.trim() || null : null,
+        tags: finalTags,
         subtasks: subtasks.map(item => ({
           id: item.id,
           title: item.title,
@@ -382,9 +790,37 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
           position: item.position || undefined
         }))
       });
+      if (created) {
+        clearLocalCardDraft(null);
+      }
       return created;
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleImportTextFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    if (!isSupportedImportTextFile(file)) {
+      setModalNotice(`仅支持 .md / .txt / .csv / .json / .yaml 纯文本文件，已跳过：${file.name}`);
+      return;
+    }
+    if (file.size > MAX_IMPORTABLE_TEXT_BYTES) {
+      setModalNotice(`文本文件不可超过 512 KB：${file.name}`);
+      return;
+    }
+    try {
+      const rawText = await file.text();
+      const merged = mergeImportedDocumentIntoContent(draftRef.current.content, file.name, rawText);
+      setContent(merged);
+      const targetId = mode === 'detail' ? activeCard?.id ?? null : null;
+      if (mode === 'detail') setIsDirty(true);
+      persistLocalCardDraft(targetId, draftRef.current.title, merged);
+      setEditorMode('write');
+      setModalNotice(`已导入文本内容到正文：${file.name}`);
+    } catch (err) {
+      setModalNotice(`读取文本文件失败: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -404,29 +840,35 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
       const oversized: string[] = [];
 
       for (const file of fileList) {
-        if (!isImageFile(file)) {
+        const isImg = isImageFile(file);
+        const isDoc = !isImg && isAllowedDocumentFile(file);
+        if (!isImg && !isDoc) {
           unsupported.push(file.name);
           continue;
         }
-        if (isAttachmentFileOversized(file)) {
-          oversized.push(file.name);
+        if (isImg ? isAttachmentFileOversized(file) : isDocumentFileOversized(file)) {
+          oversized.push(`${file.name}（上限 ${isImg ? 20 : 25} MB）`);
           continue;
         }
         const buffer = await file.arrayBuffer();
         await addAttachmentBytes({
           cardId,
           subtaskId,
-          fileName: file.name || `image-${Date.now()}.png`,
+          kind: isDoc ? 'file' : 'image',
+          fileName:
+            file.name || (isDoc ? `document-${Date.now()}.txt` : `image-${Date.now()}.png`),
           bytes: Array.from(new Uint8Array(buffer))
         });
       }
 
       const notices: string[] = [];
       if (unsupported.length > 0) {
-        notices.push(`仅支持 PNG / JPG / WebP / GIF / BMP 位图格式，已跳过：${unsupported.join('、')}`);
+        notices.push(
+          `仅支持常见位图及办公文档/PDF/文本/ZIP 附件，已跳过：${unsupported.join('、')}`
+        );
       }
       if (oversized.length > 0) {
-        notices.push(`单张图片不可超过 20 MB，已跳过：${oversized.join('、')}`);
+        notices.push(`文件体积超限，已跳过：${oversized.join('、')}`);
       }
       setModalNotice(notices.length > 0 ? notices.join('；') : null);
     },
@@ -522,8 +964,10 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   const insertMarkdown = (before: string, after = '', placeholder = '文本') => {
     const target = textareaRef.current;
     if (!target) {
-      setContent(prev => `${prev}${before}${placeholder}${after}`);
+      const nextContent = `${draftRef.current.content}${before}${placeholder}${after}`;
+      setContent(nextContent);
       if (mode === 'detail') setIsDirty(true);
+      persistLocalCardDraft(mode === 'detail' ? activeCard?.id ?? null : null, draftRef.current.title, nextContent);
       return;
     }
     const start = target.selectionStart;
@@ -532,6 +976,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     const next = `${content.slice(0, start)}${before}${selected}${after}${content.slice(end)}`;
     setContent(next);
     if (mode === 'detail') setIsDirty(true);
+    persistLocalCardDraft(mode === 'detail' ? activeCard?.id ?? null : null, draftRef.current.title, next);
     window.requestAnimationFrame(() => {
       target.focus();
       target.setSelectionRange(start + before.length, start + before.length + selected.length);
@@ -594,8 +1039,10 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
               autoFocus
               value={title}
               onChange={event => {
-                setTitle(event.target.value);
+                const nextTitle = event.target.value;
+                setTitle(nextTitle);
                 if (mode === 'detail') setIsDirty(true);
+                persistLocalCardDraft(mode === 'detail' ? activeCard?.id ?? null : null, nextTitle, draftRef.current.content);
               }}
               placeholder="输入任务标题..."
               className="min-w-0 flex-1 bg-transparent text-[15px] font-black text-slate-900 outline-none placeholder:text-slate-400"
@@ -636,6 +1083,22 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  title={activeCard.archived ? '从归档恢复' : '归档任务'}
+                  onClick={() => {
+                    const nextArchived = !activeCard.archived;
+                    void setCardArchived(activeCard.id, nextArchived).then(ok => {
+                      if (ok && nextArchived) {
+                        clearError();
+                        onClose();
+                      }
+                    });
+                  }}
+                  className="rounded-md p-1.5 text-slate-500 hover:bg-sky-50 hover:text-sky-700"
+                >
+                  <Archive size={15} />
+                </button>
+                <button
+                  type="button"
                   title="删除任务"
                   onClick={() => void handleDeleteCard()}
                   className="rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
@@ -656,45 +1119,212 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
           </div>
         </div>
 
-        {/* Urgency / Card Color Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-5 py-2">
+        {/* Urgency & Tags Bar */}
+        <div className="space-y-2 border-b border-slate-200 bg-white px-5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                紧急度
+              </span>
+              {TODO_PRIORITY_OPTIONS.map(option => {
+                const isActive = priority === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => {
+                      setPriority(option.value);
+                      if (
+                        mode === 'detail' &&
+                        activeCard &&
+                        normalizeTodoPriority(activeCard.priority) !== option.value
+                      ) {
+                        void updateCard({ id: activeCard.id, priority: option.value });
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      isActive
+                        ? option.chipActiveClass
+                        : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className={`h-2 w-2 rounded-full ${option.dotClass}`} />
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            {getTodoPriorityMeta(priority).value !== 'normal' && (
+              <span className="text-[10px] text-slate-500">
+                卡片将在看板中以{getTodoPriorityMeta(priority).label}级颜色高亮显示
+              </span>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              紧急度
+            <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <Tag size={10} />
+              标签
             </span>
-            {TODO_PRIORITY_OPTIONS.map(option => {
-              const isActive = priority === option.value;
-              return (
+            {tags.map(tag => (
+              <span
+                key={tag}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getTodoTagBadgeClass(tag)}`}
+              >
+                <span>#{tag}</span>
                 <button
-                  key={option.value}
                   type="button"
-                  onClick={() => {
-                    setPriority(option.value);
-                    if (
-                      mode === 'detail' &&
-                      activeCard &&
-                      normalizeTodoPriority(activeCard.priority) !== option.value
-                    ) {
-                      void updateCard({ id: activeCard.id, priority: option.value });
+                  onClick={() => handleRemoveTag(tag)}
+                  className="rounded-full p-0.5 opacity-70 hover:bg-black/5 hover:opacity-100"
+                  title={`移除标签 ${tag}`}
+                >
+                  <X size={10} />
+                </button>
+              </span>
+            ))}
+            {tags.length < 8 && (
+              <div className="inline-flex items-center gap-1">
+                <input
+                  value={tagInput}
+                  onChange={event => setTagInput(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+                      event.preventDefault();
+                      handleAddTagsFromInput();
                     }
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                    isActive
-                      ? option.chipActiveClass
-                      : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <span className={`h-2 w-2 rounded-full ${option.dotClass}`} />
-                  {option.label}
-                </button>
-              );
-            })}
+                  placeholder="输入标签回车添加..."
+                  className="h-6 w-32 rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[10px] font-medium text-slate-700 outline-none placeholder:text-slate-400 focus:w-40 focus:border-sky-400 focus:bg-white transition-all"
+                />
+                {tagInput.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => handleAddTagsFromInput()}
+                    className="inline-flex h-6 items-center gap-0.5 rounded-full border border-sky-200 bg-sky-50 px-2 text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
+                  >
+                    <Plus size={10} />
+                    添加
+                  </button>
+                )}
+              </div>
+            )}
+            {suggestedTags.length > 0 && tags.length < 8 && (
+              <div className="flex flex-wrap items-center gap-1 pl-1">
+                <span className="text-[9px] text-slate-400">常用:</span>
+                {suggestedTags.map(suggestion => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => commitTags([...tags, suggestion])}
+                    className="rounded-full border border-dashed border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+                    title={`添加常用标签 #${suggestion}`}
+                  >
+                    +{suggestion}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          {getTodoPriorityMeta(priority).value !== 'normal' && (
-            <span className="text-[10px] text-slate-500">
-              卡片将在看板中以{getTodoPriorityMeta(priority).label}级颜色高亮显示
-            </span>
-          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <Calendar size={10} />
+                截止
+              </span>
+              <input
+                type="date"
+                value={dueDate}
+                onChange={event => commitDueDate(event.target.value)}
+                className="h-6 rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[10px] font-medium text-slate-700 outline-none focus:border-sky-400 focus:bg-white"
+              />
+              <button
+                type="button"
+                onClick={() => commitDueDate(localIsoDate(0))}
+                className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-sky-50 hover:text-sky-700"
+              >
+                今天
+              </button>
+              <button
+                type="button"
+                onClick={() => commitDueDate(localIsoDate(1))}
+                className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-sky-50 hover:text-sky-700"
+              >
+                明天
+              </button>
+              {dueDate && (
+                <>
+                  <label className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-600 focus-within:border-sky-400 focus-within:bg-white">
+                    <Clock size={10} className="text-slate-400" />
+                    <input
+                      type="time"
+                      value={dueTime}
+                      onChange={event => commitDueTime(event.target.value)}
+                      className="bg-transparent text-[10px] font-medium text-slate-700 outline-none"
+                      title="精确到点提醒时间（可选）"
+                    />
+                  </label>
+                  {(() => {
+                    const dueInfo = evaluateDueDateBadge(dueDate, columnId, undefined, dueTime);
+                    return dueInfo ? (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${dueInfo.badgeClass}`}
+                      >
+                        {dueInfo.label}
+                      </span>
+                    ) : null;
+                  })()}
+                  <button
+                    type="button"
+                    onClick={() => commitDueDate('')}
+                    className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    title="清除截止日期与时间"
+                  >
+                    <X size={11} />
+                  </button>
+                </>
+              )}
+              <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 focus-within:border-violet-400 focus-within:bg-white">
+                <Repeat size={10} className={recurrence !== 'none' ? 'text-violet-600' : 'text-slate-400'} />
+                <select
+                  value={recurrence}
+                  onChange={event => commitRecurrence(event.target.value)}
+                  className="bg-transparent text-[10px] font-semibold text-slate-700 outline-none"
+                  title="完成该任务后自动生成下一周期实例"
+                >
+                  {TODO_RECURRENCE_OPTIONS.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </div>
+
+            {(workspaceMembers.length > 0 || Boolean(assigneeId)) && (
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <User size={10} />
+                  负责人
+                </span>
+                <select
+                  value={assigneeId}
+                  onChange={event => commitAssignee(event.target.value)}
+                  className="h-6 rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[10px] font-semibold text-slate-700 outline-none focus:border-indigo-400 focus:bg-white"
+                >
+                  <option value="">未指派</option>
+                  {assigneeId && !workspaceMembers.some(m => m.userId === assigneeId) && (
+                    <option value={assigneeId}>{assigneeName || assigneeId}</option>
+                  )}
+                  {workspaceMembers.map(member => (
+                    <option key={member.userId} value={member.userId}>
+                      {member.displayName || member.userId}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
         </div>
 
         {visibleNotice && (
@@ -730,14 +1360,27 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                 mode={editorMode}
                 onModeChange={setEditorMode}
                 onInsert={insertMarkdown}
+                onPickImportText={() => importTextInputRef.current?.click()}
+              />
+              <input
+                ref={importTextInputRef}
+                type="file"
+                accept=".md,.markdown,.txt,.csv,.json,.log,.yaml,.yml,text/plain,text/markdown"
+                className="hidden"
+                onChange={event => {
+                  void handleImportTextFiles(event.target.files);
+                  event.target.value = '';
+                }}
               />
               {editorMode === 'write' ? (
                 <textarea
                   ref={textareaRef}
                   value={content}
                   onChange={event => {
-                    setContent(event.target.value);
+                    const nextContent = event.target.value;
+                    setContent(nextContent);
                     if (mode === 'detail') setIsDirty(true);
+                    persistLocalCardDraft(mode === 'detail' ? activeCard?.id ?? null : null, draftRef.current.title, nextContent);
                   }}
                   onKeyDown={event => {
                     if (mode === 'detail' && activeCard && event.ctrlKey && event.key === 'Enter') {
@@ -776,6 +1419,15 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                   void runMediaAction(async cardId => {
                     await pickAndAddAttachment(cardId, subtaskId);
                   }),
+                onPickFile: subtaskId =>
+                  void runMediaAction(async cardId => {
+                    await pickAndAddFileAttachment(cardId, subtaskId);
+                  }),
+                onOpenOrDownloadFile: async (subtaskId, att) => {
+                  if (activeCard) {
+                    await openOrDownloadAttachment(activeCard.id, att.id, subtaskId);
+                  }
+                },
                 onUploadFiles: (subtaskId, files) =>
                   runMediaAction(cardId => uploadImageFiles(cardId, files, subtaskId)),
                 onSetCover: attachmentId =>
@@ -810,6 +1462,16 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                   await pickAndAddAttachment(cardId, null);
                 })
               }
+              onPickFile={() =>
+                void runMediaAction(async cardId => {
+                  await pickAndAddFileAttachment(cardId, null);
+                })
+              }
+              onOpenOrDownloadFile={async att => {
+                if (activeCard) {
+                  await openOrDownloadAttachment(activeCard.id, att.id, null);
+                }
+              }}
               onUploadFiles={files =>
                 runMediaAction(cardId => uploadImageFiles(cardId, files, null))
               }

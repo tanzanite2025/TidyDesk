@@ -39,6 +39,8 @@ fn ensure_todo_window(app: &AppHandle) -> Result<(), String> {
         let window =
             WebviewWindowBuilder::new(app, TODO_WINDOW_LABEL, webview_url_for_mode("todos")?)
                 .title("TidyDesk Todos")
+                .decorations(false)
+                .transparent(true)
                 .min_inner_size(760.0, 560.0)
                 .resizable(true)
                 .visible(false)

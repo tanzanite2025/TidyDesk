@@ -111,6 +111,64 @@ test('media presign deduplicates identical sha256 and serves blobs', async () =>
   assert.equal(fetchedOrig.data.toString(), origBytes.toString());
 });
 
+test('generic binary document presign deduplicates, sets safe headers, and rejects unsafe types', async () => {
+  const docBytes = Buffer.from('%PDF-1.7 test quarterly planning report payload');
+  const sha = crypto.createHash('sha256').update(docBytes).digest('hex');
+
+  const pre1 = await api('/api/v1/media/presign', {
+    userId: 'alice',
+    token: 'tok_alice_123',
+    method: 'POST',
+    body: { sha256: sha, mimeType: 'application/pdf', fileName: '季度总结.pdf', kind: 'file' }
+  });
+  assert.equal(pre1.status, 200);
+  assert.equal(pre1.data.kind, 'file');
+  assert.equal(pre1.data.deduplicated, false);
+  assert.ok(pre1.data.fileKey.startsWith(`file_${sha}.pdf`));
+
+  const putFile = await api(pre1.data.fileUploadPath, {
+    userId: 'alice',
+    token: 'tok_alice_123',
+    method: 'PUT',
+    raw: docBytes,
+    headers: { 'x-tidydesk-sha256': sha }
+  });
+  assert.equal(putFile.status, 200);
+
+  const pre2 = await api('/api/v1/media/presign', {
+    userId: 'bob',
+    token: 'tok_bob_456',
+    method: 'POST',
+    body: { sha256: sha, mimeType: 'application/pdf', fileName: 'copy.pdf', kind: 'file' }
+  });
+  assert.equal(pre2.status, 200);
+  assert.equal(pre2.data.deduplicated, true);
+
+  const rawGet = await fetch(
+    `${baseUrl}${pre2.data.fileUploadPath}?name=${encodeURIComponent('季度总结.pdf')}`,
+    {
+      headers: {
+        Authorization: 'Bearer tok_bob_456',
+        'X-TidyDesk-User': 'bob'
+      }
+    }
+  );
+  assert.equal(rawGet.status, 200);
+  assert.equal(rawGet.headers.get('content-type'), 'application/pdf');
+  assert.equal(rawGet.headers.get('x-content-type-options'), 'nosniff');
+  assert.ok((rawGet.headers.get('content-disposition') || '').startsWith('attachment;'));
+  const downloaded = Buffer.from(await rawGet.arrayBuffer());
+  assert.equal(downloaded.toString(), docBytes.toString());
+
+  const badType = await api('/api/v1/media/presign', {
+    userId: 'alice',
+    token: 'tok_alice_123',
+    method: 'POST',
+    body: { sha256: sha, mimeType: 'text/html', fileName: 'xss.html', kind: 'file' }
+  });
+  assert.equal(badType.status, 400);
+});
+
 test('push/pull merges concurrent subtask and attachment updates cleanly', async () => {
   const push1 = await api('/api/v1/sync/push', {
     userId: 'alice',

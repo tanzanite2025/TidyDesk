@@ -33,6 +33,8 @@ import type {
   AccountSessionSnapshot,
   AddTodoAttachmentBytesInput,
   AddTodoCommentInput,
+  ArchiveDoneTodoCardsResult,
+  ArchivedTodoCardsPage,
   ChangePasswordInput,
   CreateTodoCardInput,
   CreateWorkspaceInviteInput,
@@ -41,6 +43,7 @@ import type {
   ImportLocalTodosResult,
   LoginWithPasswordInput,
   MoveTodoCardInput,
+  OpenTodoAttachmentFileInput,
   PickTodoAttachmentResult,
   RegisterWithPasswordInput,
   RemoteAuthSessionInfo,
@@ -65,11 +68,25 @@ export interface NativeTodosClient {
   getCounts: () => Promise<TodoCounts>;
   createCard: (payload: CreateTodoCardInput) => Promise<TodoState>;
   updateCard: (payload: UpdateTodoCardInput) => Promise<TodoState>;
+  archiveDoneCards?: () => Promise<ArchiveDoneTodoCardsResult>;
+  listArchivedCards?: (params?: {
+    query?: string;
+    offset?: number;
+    limit?: number;
+  }) => Promise<ArchivedTodoCardsPage>;
+  getCardDraft?: (targetKey: string) => Promise<unknown | null>;
+  upsertCardDraft?: (targetKey: string, payload: unknown) => Promise<void>;
+  deleteCardDraft?: (targetKey: string) => Promise<void>;
   deleteCard: (cardId: string) => Promise<TodoState>;
   moveCard: (payload: MoveTodoCardInput) => Promise<TodoState>;
   getCardDetail: (cardId: string) => Promise<TodoCard>;
   addAttachmentBytes: (payload: AddTodoAttachmentBytesInput) => Promise<TodoState>;
   pickAndAddAttachment: (cardId: string, subtaskId?: string | null) => Promise<PickTodoAttachmentResult>;
+  pickAndAddFileAttachment?: (
+    cardId: string,
+    subtaskId?: string | null
+  ) => Promise<PickTodoAttachmentResult>;
+  openOrDownloadAttachment?: (payload: OpenTodoAttachmentFileInput) => Promise<void>;
   deleteAttachment: (payload: DeleteTodoAttachmentInput) => Promise<TodoState>;
   setCardCover: (payload: SetTodoCardCoverInput) => Promise<TodoState>;
   updateAttachmentMeta: (payload: UpdateTodoAttachmentMetaInput) => Promise<TodoState>;

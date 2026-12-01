@@ -3,17 +3,21 @@ use super::attachments::{
     stage_card_attachments_delete,
 };
 use super::model::{
-    bump_card_revision, card_has_attachment_id, column_position_for_insert,
-    column_position_for_prepend, create_todo_id, find_fallback_cover_id, find_todo_card_index,
-    insert_card_order, merge_subtask_inputs_preserving_attachments, normalize_subtasks_from_inputs,
-    parse_todo_priority_input, prepend_card_order, remove_card_from_orders, safe_todo_title,
-    todo_board_id, todo_column_ids, todo_counts, CreateTodoCardPayload, MoveTodoCardPayload,
-    UpdateTodoCardPayload,
+    advance_due_date_by_recurrence, build_recurring_followup_card, bump_card_revision,
+    card_has_attachment_id, column_position_for_insert, column_position_for_prepend,
+    create_todo_id, current_local_date_and_hm, find_fallback_cover_id, find_todo_card_index,
+    insert_card_order, merge_subtask_inputs_preserving_attachments, normalize_optional_actor_text,
+    normalize_subtasks_from_inputs, normalize_todo_tags, parse_todo_due_date_input,
+    parse_todo_due_time_input, parse_todo_priority_input, parse_todo_recurrence_input,
+    prepend_card_order, remove_card_from_orders, safe_todo_title, todo_board_id, todo_column_ids,
+    todo_counts, CreateTodoCardPayload, MoveTodoCardPayload, UpdateTodoCardPayload,
 };
 use super::store::{
     delete_todo_card_in_db, enrich_card_detail_view, insert_todo_card_in_db,
+    query_archived_cards_page, read_all_todo_card_contents_unlocked,
     read_todo_card_content_unlocked, read_todo_index_unlocked, todo_state_from_cache_or_disk,
-    todo_state_from_index_unlocked, update_todo_card_in_db, with_todo_store_lock, TodoStoreState,
+    todo_state_from_index_unlocked, update_todo_card_in_db, update_todo_card_with_spawned_in_db,
+    update_todo_cards_batch_in_db, with_todo_store_lock, TodoStoreState,
 };
 use crate::accounts::{current_actor_id, is_account_sync_active};
 use crate::sync::{enqueue_outbox_batch, OutboxBatchItem, OutboxEntityKind, OutboxOperation};
@@ -219,6 +223,24 @@ pub async fn todos_create_card(
                 .map(parse_todo_priority_input)
                 .transpose()?
                 .unwrap_or("normal");
+            let due_date = parse_todo_due_date_input(payload.due_date.as_deref())?;
+            let due_time = if due_date.is_some() {
+                parse_todo_due_time_input(payload.due_time.as_deref())?
+            } else {
+                None
+            };
+            let recurrence = parse_todo_recurrence_input(payload.recurrence.as_deref())?;
+            let assignee_id = normalize_optional_actor_text(payload.assignee_id.as_deref(), 80);
+            let assignee_name = if assignee_id.is_some() {
+                normalize_optional_actor_text(payload.assignee_name.as_deref(), 80)
+            } else {
+                None
+            };
+            let tags = payload
+                .tags
+                .as_deref()
+                .map(normalize_todo_tags)
+                .unwrap_or_default();
             let position = column_position_for_prepend(&index, &column_id);
             let subtasks = payload
                 .subtasks
@@ -231,7 +253,13 @@ pub async fn todos_create_card(
                 "columnId": column_id,
                 "title": title,
                 "priority": priority,
-                "tags": [],
+                "dueDate": due_date,
+                "dueTime": due_time,
+                "recurrence": recurrence,
+                "recurrenceSpawnedCardId": Value::Null,
+                "assigneeId": assignee_id,
+                "assigneeName": assignee_name,
+                "tags": tags,
                 "archived": false,
                 "subtasks": subtasks,
                 "attachments": [],
@@ -278,6 +306,47 @@ pub async fn todos_create_card(
     .map_err(|err| format!("todo create task failed: {err}"))?
 }
 
+fn maybe_spawn_recurring_followup(
+    index: &mut Value,
+    card_index: usize,
+    previous_column: &str,
+    next_column: &str,
+    actor_id: &str,
+    now: &str,
+) -> Result<Option<Value>, String> {
+    if previous_column == "done" || next_column != "done" {
+        return Ok(None);
+    }
+    let source = index["cards"][card_index].clone();
+    if super::model::is_card_deleted(&source) || source["archived"].as_bool().unwrap_or(false) {
+        return Ok(None);
+    }
+    let recurrence = super::model::normalize_stored_recurrence(source["recurrence"].as_str());
+    if recurrence == "none" {
+        return Ok(None);
+    }
+    let already_spawned = source
+        .get("recurrenceSpawnedCardId")
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.trim().is_empty());
+    if already_spawned {
+        return Ok(None);
+    }
+    let (today_iso, _) = current_local_date_and_hm();
+    let next_due =
+        advance_due_date_by_recurrence(source["dueDate"].as_str(), recurrence, &today_iso);
+    let next_card = build_recurring_followup_card(&source, index, &next_due, actor_id, now);
+    let next_id = next_card["id"].as_str().unwrap_or_default().to_string();
+
+    index["cards"][card_index]["recurrenceSpawnedCardId"] = json!(next_id.clone());
+    index["cards"]
+        .as_array_mut()
+        .ok_or_else(|| "todo index cards is not an array".to_string())?
+        .push(next_card.clone());
+    prepend_card_order(index, "todo", &next_id)?;
+    Ok(Some(next_card))
+}
+
 #[tauri::command]
 pub async fn todos_update_card(
     app: AppHandle,
@@ -292,6 +361,10 @@ pub async fn todos_update_card(
             let mut index = read_todo_index_unlocked(&app)?;
             let valid_column_ids = todo_column_ids(&index);
             let card_index = find_todo_card_index(&index, &payload.id)?;
+            let previous_column = index["cards"][card_index]["columnId"]
+                .as_str()
+                .unwrap_or("todo")
+                .to_string();
             let now = crate::timestamp_string();
 
             if let Some(title) = payload.title {
@@ -300,6 +373,54 @@ pub async fn todos_update_card(
             if let Some(raw_priority) = payload.priority.as_deref() {
                 let next_priority = parse_todo_priority_input(raw_priority)?;
                 index["cards"][card_index]["priority"] = json!(next_priority);
+            }
+            if let Some(raw_due) = payload.due_date.as_deref() {
+                let next_due = parse_todo_due_date_input(Some(raw_due))?;
+                if next_due.is_none() {
+                    index["cards"][card_index]["dueTime"] = Value::Null;
+                }
+                index["cards"][card_index]["dueDate"] =
+                    next_due.map(|v| json!(v)).unwrap_or(Value::Null);
+            }
+            if let Some(raw_time) = payload.due_time.as_deref() {
+                let has_due_date = index["cards"][card_index]["dueDate"]
+                    .as_str()
+                    .is_some_and(|v| !v.trim().is_empty());
+                let next_time = if has_due_date {
+                    parse_todo_due_time_input(Some(raw_time))?
+                } else {
+                    None
+                };
+                index["cards"][card_index]["dueTime"] =
+                    next_time.map(|v| json!(v)).unwrap_or(Value::Null);
+            }
+            if let Some(raw_recurrence) = payload.recurrence.as_deref() {
+                let next_rec = parse_todo_recurrence_input(Some(raw_recurrence))?;
+                index["cards"][card_index]["recurrence"] = json!(next_rec);
+            }
+            if let Some(raw_assignee_id) = payload.assignee_id.as_deref() {
+                let next_id = normalize_optional_actor_text(Some(raw_assignee_id), 80);
+                if next_id.is_none() {
+                    index["cards"][card_index]["assigneeId"] = Value::Null;
+                    index["cards"][card_index]["assigneeName"] = Value::Null;
+                } else {
+                    index["cards"][card_index]["assigneeId"] = json!(next_id);
+                    if let Some(raw_name) = payload.assignee_name.as_deref() {
+                        let next_name = normalize_optional_actor_text(Some(raw_name), 80);
+                        index["cards"][card_index]["assigneeName"] =
+                            next_name.map(|v| json!(v)).unwrap_or(Value::Null);
+                    }
+                }
+            } else if let Some(raw_name) = payload.assignee_name.as_deref() {
+                let has_assignee = index["cards"][card_index]["assigneeId"]
+                    .as_str()
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(false);
+                if has_assignee {
+                    let next_name = normalize_optional_actor_text(Some(raw_name), 80);
+                    index["cards"][card_index]["assigneeName"] =
+                        next_name.map(|v| json!(v)).unwrap_or(Value::Null);
+                }
             }
             if let Some(column_id) = payload.column_id {
                 let current_column = index["cards"][card_index]["columnId"]
@@ -315,12 +436,7 @@ pub async fn todos_update_card(
                 }
             }
             if let Some(tags) = payload.tags {
-                let next_tags: Vec<String> = tags
-                    .iter()
-                    .map(|tag| safe_todo_title(tag, ""))
-                    .filter(|tag| !tag.is_empty())
-                    .take(8)
-                    .collect();
+                let next_tags = normalize_todo_tags(&tags);
                 index["cards"][card_index]["tags"] = json!(next_tags);
             }
             if let Some(archived) = payload.archived {
@@ -360,9 +476,40 @@ pub async fn todos_update_card(
             let actor_id = current_actor_id(&app);
             let base_revision = index["cards"][card_index]["revision"].as_u64().unwrap_or(1);
             bump_card_revision(&mut index["cards"][card_index], &actor_id, &now);
+            let next_column = index["cards"][card_index]["columnId"]
+                .as_str()
+                .unwrap_or("todo")
+                .to_string();
+            let spawned_card = maybe_spawn_recurring_followup(
+                &mut index,
+                card_index,
+                &previous_column,
+                &next_column,
+                &actor_id,
+                &now,
+            )?;
             let updated_card = index["cards"][card_index].clone();
             index["boards"][0]["updatedAt"] = json!(now);
-            update_todo_card_in_db(&app, &index, &updated_card, next_content.as_deref())?;
+
+            let latest_content = if let Some(ref content) = next_content {
+                content.clone()
+            } else {
+                read_cached_card_content(&app, store, &payload.id)?
+            };
+
+            if let Some(ref spawned) = spawned_card {
+                update_todo_card_with_spawned_in_db(
+                    &app,
+                    &index,
+                    &updated_card,
+                    next_content.as_deref(),
+                    spawned,
+                    &latest_content,
+                )?;
+            } else {
+                update_todo_card_in_db(&app, &index, &updated_card, next_content.as_deref())?;
+            }
+
             let mut outbox_batch = Vec::new();
             for orphan_att in &removed_subtask_attachments {
                 if let Some(orphan_id) = orphan_att["id"].as_str() {
@@ -387,14 +534,23 @@ pub async fn todos_update_card(
                     }
                 }
             }
-            let latest_content = if let Some(content) = next_content {
+            if next_content.is_some() {
                 if let Ok(mut cache) = store.content_cache.lock() {
-                    cache.insert(payload.id.clone(), content.clone());
+                    cache.insert(payload.id.clone(), latest_content.clone());
                 }
-                content
-            } else {
-                read_cached_card_content(&app, store, &payload.id)?
-            };
+            }
+            if let Some(ref spawned) = spawned_card {
+                let spawned_id = spawned["id"].as_str().unwrap_or_default().to_string();
+                if let Ok(mut cache) = store.content_cache.lock() {
+                    cache.insert(spawned_id.clone(), latest_content.clone());
+                }
+                outbox_batch.push(OutboxBatchItem {
+                    entity_kind: OutboxEntityKind::Card,
+                    entity_id: spawned_id,
+                    operation: OutboxOperation::Upsert,
+                    payload: build_card_outbox_payload(spawned, latest_content.clone(), 0),
+                });
+            }
             outbox_batch.insert(
                 0,
                 OutboxBatchItem {
@@ -527,6 +683,10 @@ pub async fn todos_move_card(
                 return Err("Todo column not found".to_string());
             }
             let card_index = find_todo_card_index(&index, &payload.id)?;
+            let previous_column = index["cards"][card_index]["columnId"]
+                .as_str()
+                .unwrap_or("todo")
+                .to_string();
             remove_card_from_orders(&mut index, &payload.id)?;
             let next_position = column_position_for_insert(
                 &index,
@@ -545,19 +705,46 @@ pub async fn todos_move_card(
             index["cards"][card_index]["columnId"] = json!(payload.column_id.clone());
             index["cards"][card_index]["position"] = json!(next_position);
             bump_card_revision(&mut index["cards"][card_index], &actor_id, &now);
+            let spawned_card = maybe_spawn_recurring_followup(
+                &mut index,
+                card_index,
+                &previous_column,
+                &payload.column_id,
+                &actor_id,
+                &now,
+            )?;
             let moved_card = index["cards"][card_index].clone();
             index["boards"][0]["updatedAt"] = json!(now);
-            update_todo_card_in_db(&app, &index, &moved_card, None)?;
             let content = read_cached_card_content(&app, store, &payload.id)?;
-            enqueue_outbox_batch(
-                &app,
-                vec![OutboxBatchItem {
+            let mut outbox_batch = vec![OutboxBatchItem {
+                entity_kind: OutboxEntityKind::Card,
+                entity_id: payload.id.clone(),
+                operation: OutboxOperation::Upsert,
+                payload: build_card_outbox_payload(&moved_card, content.clone(), base_revision),
+            }];
+            if let Some(ref spawned) = spawned_card {
+                update_todo_card_with_spawned_in_db(
+                    &app,
+                    &index,
+                    &moved_card,
+                    None,
+                    spawned,
+                    &content,
+                )?;
+                let spawned_id = spawned["id"].as_str().unwrap_or_default().to_string();
+                if let Ok(mut cache) = store.content_cache.lock() {
+                    cache.insert(spawned_id.clone(), content.clone());
+                }
+                outbox_batch.push(OutboxBatchItem {
                     entity_kind: OutboxEntityKind::Card,
-                    entity_id: payload.id.clone(),
+                    entity_id: spawned_id,
                     operation: OutboxOperation::Upsert,
-                    payload: build_card_outbox_payload(&moved_card, content, base_revision),
-                }],
-            )?;
+                    payload: build_card_outbox_payload(spawned, content, 0),
+                });
+            } else {
+                update_todo_card_in_db(&app, &index, &moved_card, None)?;
+            }
+            enqueue_outbox_batch(&app, outbox_batch)?;
             let counts = todo_counts(&index);
             let state = todo_state_from_cache_or_disk(&app, store, &index, counts.clone())?;
             Ok((state, counts))
@@ -569,6 +756,118 @@ pub async fn todos_move_card(
     })
     .await
     .map_err(|err| format!("todo move task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn todos_archive_done_cards(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (archived_count, state, counts) = with_todo_store_lock(&app, |store| {
+            let mut index = read_todo_index_unlocked(&app)?;
+            let target_indices: Vec<usize> = index["cards"]
+                .as_array()
+                .map(|cards| {
+                    cards
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, card)| {
+                            let is_done = card["columnId"].as_str() == Some("done");
+                            let is_archived = card["archived"].as_bool().unwrap_or(false);
+                            if !super::model::is_card_deleted(card) && !is_archived && is_done {
+                                Some(idx)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            if target_indices.is_empty() {
+                let counts = todo_counts(&index);
+                let state = todo_state_from_cache_or_disk(&app, store, &index, counts.clone())?;
+                return Ok((0usize, state, counts));
+            }
+
+            let now = crate::timestamp_string();
+            let actor_id = current_actor_id(&app);
+            let mut updated_cards = Vec::with_capacity(target_indices.len());
+            let mut base_revisions = Vec::with_capacity(target_indices.len());
+
+            {
+                let cards_arr = index["cards"]
+                    .as_array_mut()
+                    .ok_or_else(|| "todo index cards is not an array".to_string())?;
+                for idx in target_indices {
+                    let card = &mut cards_arr[idx];
+                    let base_rev = card["revision"].as_u64().unwrap_or(1);
+                    card["archived"] = json!(true);
+                    bump_card_revision(card, &actor_id, &now);
+                    base_revisions.push((
+                        card["id"].as_str().unwrap_or_default().to_string(),
+                        base_rev,
+                    ));
+                    updated_cards.push(card.clone());
+                }
+            }
+            index["boards"][0]["updatedAt"] = json!(now);
+
+            update_todo_cards_batch_in_db(&app, &index, &updated_cards)?;
+            let mut outbox_batch = Vec::with_capacity(updated_cards.len());
+            for (card, (card_id, base_rev)) in updated_cards.iter().zip(base_revisions.into_iter())
+            {
+                let content = read_cached_card_content(&app, store, &card_id)?;
+                outbox_batch.push(OutboxBatchItem {
+                    entity_kind: OutboxEntityKind::Card,
+                    entity_id: card_id,
+                    operation: OutboxOperation::Upsert,
+                    payload: build_card_outbox_payload(card, content, base_rev),
+                });
+            }
+            enqueue_outbox_batch(&app, outbox_batch)?;
+
+            let counts = todo_counts(&index);
+            let state = todo_state_from_cache_or_disk(&app, store, &index, counts.clone())?;
+            Ok((updated_cards.len(), state, counts))
+        })?;
+
+        if archived_count > 0 {
+            emit_todo_counts(&app, &counts)?;
+            emit_todos_updated(&app, &state)?;
+            let _ = super::comment_commands::emit_unread_comment_summary(&app);
+        }
+        Ok(json!({
+            "archivedCount": archived_count,
+            "state": state,
+        }))
+    })
+    .await
+    .map_err(|err| format!("todo archive done task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn todos_list_archived_cards(
+    app: AppHandle,
+    query: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_todo_store_lock(&app, |_| {
+            let index = read_todo_index_unlocked(&app)?;
+            let contents = read_all_todo_card_contents_unlocked(&app)?;
+            let metrics = super::comment_commands::read_card_comment_metrics_unlocked(&app)?;
+            Ok(query_archived_cards_page(
+                &index,
+                &contents,
+                &metrics,
+                query.as_deref(),
+                offset.unwrap_or(0),
+                limit.unwrap_or(30),
+            ))
+        })
+    })
+    .await
+    .map_err(|err| format!("todo list archived cards failed: {err}"))?
 }
 
 pub(super) fn emit_todos_updated(app: &AppHandle, state: &Value) -> Result<(), String> {

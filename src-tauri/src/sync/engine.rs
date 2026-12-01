@@ -39,8 +39,12 @@ fn enrich_attachment_array_remote_keys(
         };
         if let Some((thumb_key, orig_key)) = uploaded_blobs.get(att_id) {
             att["syncState"] = json!("synced");
-            att["remoteThumbKey"] = json!(thumb_key);
-            att["remoteOriginalKey"] = json!(orig_key);
+            if !thumb_key.is_empty() {
+                att["remoteThumbKey"] = json!(thumb_key);
+            }
+            if !orig_key.is_empty() {
+                att["remoteOriginalKey"] = json!(orig_key);
+            }
         }
     }
 }
@@ -89,10 +93,45 @@ async fn upload_pending_attachments(
         let sha256 = entry.payload["sha256"]
             .as_str()
             .ok_or_else(|| format!("附件 {att_id} 缺少 sha256 摘要，无法同步上传"))?;
-        let mime_type = entry.payload["mimeType"].as_str().unwrap_or("image/png");
+        let att_kind = entry.payload["kind"].as_str().unwrap_or("image");
         let file_name = entry.payload["fileName"]
             .as_str()
             .ok_or_else(|| format!("附件 {att_id} 缺少文件名"))?;
+
+        if att_kind == "file" {
+            let mime_type = entry.payload["mimeType"]
+                .as_str()
+                .unwrap_or("application/octet-stream");
+            let original_name = entry.payload["originalName"]
+                .as_str()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or(file_name);
+            let presigned = client
+                .presign_file_media(sha256, mime_type, original_name)
+                .await?;
+            let file_key = presigned
+                .file_key
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| format!("服务端未返回文件附件 {att_id} 的上传键"))?;
+            let file_upload_path = presigned
+                .file_upload_path
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| format!("服务端未返回文件附件 {att_id} 的上传地址"))?;
+            if !presigned.deduplicated {
+                let dir = card_attachments_dir(app, card_id)?;
+                let local_path = dir.join(file_name);
+                let file_bytes = fs::read(&local_path).map_err(|err| {
+                    format!("读取本地文件附件 {} 失败: {err}", local_path.display())
+                })?;
+                client
+                    .upload_blob(&file_upload_path, file_bytes, sha256)
+                    .await?;
+            }
+            uploaded.insert(att_id, (String::new(), file_key));
+            continue;
+        }
+
+        let mime_type = entry.payload["mimeType"].as_str().unwrap_or("image/png");
         let thumb_name = entry.payload["thumbFileName"].as_str().unwrap_or("");
 
         let presigned = client.presign_media(sha256, mime_type).await?;
@@ -311,20 +350,24 @@ pub async fn execute_account_sync(app: &AppHandle) -> Result<SyncExecutionReport
     })
 }
 
-/// Download a missing attachment blob lazily when requested by the custom asset protocol.
-pub fn try_lazy_fetch_todo_attachment(
+/// Download and atomically cache a missing attachment blob from sync server, returning explicit errors.
+pub fn download_and_cache_todo_attachment(
     app: &AppHandle,
     card_id: &str,
     file_name: &str,
-) -> Option<Vec<u8>> {
-    let session = load_session(app).ok()?;
-    let user_id = session.active_user_id?;
-    let endpoint = session.server_endpoint?;
-    let token = load_account_token(app, &user_id).ok().flatten()?;
+) -> Result<Vec<u8>, String> {
+    let session = load_session(app)?;
+    let user_id = session
+        .active_user_id
+        .ok_or_else(|| "当前处于纯本地模式，无法从云端拉取附件".to_string())?;
+    let endpoint = session
+        .server_endpoint
+        .ok_or_else(|| "未配置同步服务端地址，无法拉取云端附件".to_string())?;
+    let token = load_account_token(app, &user_id)?
+        .ok_or_else(|| "登录凭证缺失，请重新登录后再下载附件".to_string())?;
     let workspace_id = session.workspace_id;
-    let (blob_kind, remote_key, cache_path) = find_remote_attachment_blob(app, card_id, file_name)
-        .ok()
-        .flatten()?;
+    let (blob_kind, remote_key, cache_path) = find_remote_attachment_blob(app, card_id, file_name)?
+        .ok_or_else(|| "该附件尚未上传到云端，无法下载".to_string())?;
 
     let (tx, rx) = std::sync::mpsc::channel();
     tauri::async_runtime::spawn(async move {
@@ -338,9 +381,17 @@ pub fn try_lazy_fetch_todo_attachment(
     });
 
     let bytes = rx
-        .recv_timeout(std::time::Duration::from_secs(15))
-        .ok()?
-        .ok()?;
-    let _ = write_blob_atomically(&cache_path, &bytes);
-    Some(bytes)
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .map_err(|_| "下载云端附件超时，请检查网络连接".to_string())??;
+    write_blob_atomically(&cache_path, &bytes)?;
+    Ok(bytes)
+}
+
+/// Download a missing attachment blob lazily when requested by the custom asset protocol.
+pub fn try_lazy_fetch_todo_attachment(
+    app: &AppHandle,
+    card_id: &str,
+    file_name: &str,
+) -> Option<Vec<u8>> {
+    download_and_cache_todo_attachment(app, card_id, file_name).ok()
 }

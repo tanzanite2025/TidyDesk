@@ -185,6 +185,11 @@ export function createMinioBlobStore(config, { fetchImpl = fetch } = {}) {
       ]);
       return thumbHead.ok && origHead.ok;
     },
+    async hasBlob(kind, key) {
+      await ensureBucket();
+      const head = await s3Fetch('HEAD', objectPath(kind, key));
+      return head.ok;
+    },
     async writeBlob(kind, key, buffer, contentType = 'application/octet-stream') {
       await ensureBucket();
       const res = await s3Fetch('PUT', objectPath(kind, key), {
@@ -219,6 +224,10 @@ export function createDiskBlobStore(dataDir) {
       const thumbPath = safeBlobPath(blobsDir, 'thumb', thumbKey);
       const origPath = safeBlobPath(blobsDir, 'original', origKey);
       return Boolean(thumbPath && origPath && fs.existsSync(thumbPath) && fs.existsSync(origPath));
+    },
+    async hasBlob(kind, key) {
+      const p = safeBlobPath(blobsDir, kind, key);
+      return Boolean(p && fs.existsSync(p));
     },
     async writeBlob(kind, key, buffer) {
       writeBlobFileAtomic(blobsDir, kind, key, buffer);

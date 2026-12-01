@@ -2,9 +2,20 @@ import React, { createContext, ReactNode, useCallback, useContext, useEffect, us
 import type { NativeClient } from '../native/types';
 import { compareCardsByPosition } from '../native/web-http-helpers';
 import {
+  queryArchivedCardsPage,
+  sortArchivedCards
+} from '../modules/todos/archiveAndWorkspace';
+import {
+  parseTodoCardDraftValue,
+  parseTodoCardLocalDraft,
+  TodoCardLocalDraft,
+  todoCardDraftStorageKey
+} from '../modules/todos/cardDraft';
+import {
   AccountSessionSnapshot,
   AddTodoAttachmentBytesInput,
   AddTodoCommentInput,
+  ArchivedTodoCardsPage,
   CreateTodoCardInput,
   DeleteTodoCommentInput,
   MoveTodoCardInput,
@@ -23,6 +34,7 @@ import {
 interface TodoContextType {
   board: TodoBoard | null;
   cards: TodoCard[];
+  archivedCards: TodoCard[];
   counts: TodoCounts;
   unreadSummary: TodoUnreadCommentSummary;
   latestCommentNotification: TodoCommentNotificationPayload | null;
@@ -34,10 +46,23 @@ interface TodoContextType {
   createCard: (payload: CreateTodoCardInput) => Promise<TodoCard | null>;
   updateCard: (payload: UpdateTodoCardInput) => Promise<boolean>;
   deleteCard: (cardId: string) => Promise<boolean>;
+  setCardArchived: (cardId: string, archived: boolean) => Promise<boolean>;
+  archiveDoneCards: () => Promise<number>;
+  listArchivedCards: (params?: {
+    query?: string;
+    offset?: number;
+    limit?: number;
+  }) => Promise<ArchivedTodoCardsPage>;
   moveCard: (payload: MoveTodoCardInput) => Promise<void>;
   getCardDetail: (cardId: string) => Promise<TodoCard | null>;
   addAttachmentBytes: (payload: AddTodoAttachmentBytesInput) => Promise<boolean>;
   pickAndAddAttachment: (cardId: string, subtaskId?: string | null) => Promise<boolean>;
+  pickAndAddFileAttachment: (cardId: string, subtaskId?: string | null) => Promise<boolean>;
+  openOrDownloadAttachment: (
+    cardId: string,
+    attachmentId: string,
+    subtaskId?: string | null
+  ) => Promise<boolean>;
   deleteAttachment: (cardId: string, attachmentId: string, subtaskId?: string | null) => Promise<boolean>;
   setCardCover: (cardId: string, attachmentId: string | null) => Promise<boolean>;
   updateAttachmentMeta: (payload: UpdateTodoAttachmentMetaInput) => Promise<boolean>;
@@ -52,6 +77,9 @@ interface TodoContextType {
   dismissCommentNotification: () => void;
   listWorkspaceMembers: (workspaceId?: string) => Promise<WorkspaceMemberInfo[]>;
   getAccountSession: () => Promise<AccountSessionSnapshot | null>;
+  loadCardDraft: (scope: string, cardId: string | null) => Promise<TodoCardLocalDraft | null>;
+  saveCardDraft: (scope: string, cardId: string | null, draft: TodoCardLocalDraft) => Promise<void>;
+  removeCardDraft: (scope: string, cardId: string | null) => Promise<void>;
   onCommentsUpdated: (callback: (payload: { cardIds: string[] }) => void) => () => void;
   clearError: () => void;
 }
@@ -260,6 +288,8 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
     return grouped;
   }, [board, cards]);
 
+  const archivedCards = useMemo(() => sortArchivedCards(cards), [cards]);
+
   const createCard = useCallback(async (payload: CreateTodoCardInput): Promise<TodoCard | null> => {
     if (!client.isAvailable()) return null;
 
@@ -298,6 +328,67 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       return false;
     }
   }, [client]);
+
+  const setCardArchived = useCallback(
+    async (cardId: string, archived: boolean): Promise<boolean> => {
+      return updateCard({ id: cardId, archived });
+    },
+    [updateCard]
+  );
+
+  const archiveDoneCards = useCallback(async (): Promise<number> => {
+    if (!client.isAvailable()) return 0;
+    if (client.todos.archiveDoneCards) {
+      setError(null);
+      try {
+        const result = await client.todos.archiveDoneCards();
+        applyTodoState(result.state, setBoard, setCards, setCounts);
+        return result.archivedCount;
+      } catch (err) {
+        setError(`批量归档已完成待办失败: ${err instanceof Error ? err.message : String(err)}`);
+        return 0;
+      }
+    }
+
+    const targets = cards.filter(card => !card.deletedAt && !card.archived && card.columnId === 'done');
+    if (targets.length === 0) return 0;
+
+    let archivedCount = 0;
+    let latestState: TodoState | null = null;
+    try {
+      for (const card of targets) {
+        latestState = await client.todos.updateCard({ id: card.id, archived: true });
+        archivedCount += 1;
+      }
+      return archivedCount;
+    } catch (err) {
+      setError(
+        `批量归档已完成待办中断（已归档 ${archivedCount}/${targets.length} 项）: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+      return archivedCount;
+    } finally {
+      if (latestState) {
+        applyTodoState(latestState, setBoard, setCards, setCounts);
+      }
+    }
+  }, [cards, client]);
+
+  const listArchivedCards = useCallback(
+    async (params?: { query?: string; offset?: number; limit?: number }): Promise<ArchivedTodoCardsPage> => {
+      if (client.isAvailable() && client.todos.listArchivedCards) {
+        try {
+          return await client.todos.listArchivedCards(params);
+        } catch (err) {
+          setError(`检索归档待办失败: ${err instanceof Error ? err.message : String(err)}`);
+          return queryArchivedCardsPage([], params);
+        }
+      }
+      return queryArchivedCardsPage(cards, params);
+    },
+    [cards, client]
+  );
 
   const moveCard = useCallback(async (payload: MoveTodoCardInput) => {
     if (!client.isAvailable()) return;
@@ -356,6 +447,40 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       setIsUploadingAttachment(false);
     }
   }, [client]);
+
+  const pickAndAddFileAttachment = useCallback(async (cardId: string, subtaskId?: string | null) => {
+    if (!client.isAvailable() || !client.todos.pickAndAddFileAttachment) return false;
+    setIsUploadingAttachment(true);
+    setError(null);
+    try {
+      const result = await client.todos.pickAndAddFileAttachment(cardId, subtaskId);
+      if (!result.canceled && result.state) {
+        applyTodoState(result.state, setBoard, setCards, setCounts);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      setError(`添加文档附件失败: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    } finally {
+      setIsUploadingAttachment(false);
+    }
+  }, [client]);
+
+  const openOrDownloadAttachment = useCallback(
+    async (cardId: string, attachmentId: string, subtaskId?: string | null) => {
+      if (!client.isAvailable() || !client.todos.openOrDownloadAttachment) return false;
+      setError(null);
+      try {
+        await client.todos.openOrDownloadAttachment({ cardId, attachmentId, subtaskId });
+        return true;
+      } catch (err) {
+        setError(`打开或下载附件失败: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+    },
+    [client]
+  );
 
   const deleteAttachment = useCallback(async (
     cardId: string,
@@ -443,6 +568,94 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
     return client.accounts.getSession();
   }, [client]);
 
+  const loadCardDraft = useCallback(
+    async (scope: string, cardId: string | null): Promise<TodoCardLocalDraft | null> => {
+      const targetKey = cardId ?? 'create';
+      const storageKey = todoCardDraftStorageKey(scope, targetKey);
+      let legacyDraft: TodoCardLocalDraft | null = null;
+      try {
+        legacyDraft = parseTodoCardLocalDraft(localStorage.getItem(storageKey), cardId);
+      } catch (err) {
+        console.warn('[TIDYDESK][TODO_DRAFT] Discarding invalid localStorage draft:', err);
+        try {
+          localStorage.removeItem(storageKey);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (client.isAvailable() && client.todos.getCardDraft) {
+        let sqliteDraft: TodoCardLocalDraft | null = null;
+        try {
+          const rawSqlite = await client.todos.getCardDraft(targetKey);
+          sqliteDraft = parseTodoCardDraftValue(rawSqlite, cardId);
+        } catch (err) {
+          console.warn('[TIDYDESK][TODO_DRAFT] Discarding invalid SQLite draft:', err);
+          if (client.todos.deleteCardDraft) {
+            void client.todos.deleteCardDraft(targetKey).catch(() => {});
+          }
+        }
+        if (legacyDraft && (!sqliteDraft || legacyDraft.savedAt > sqliteDraft.savedAt)) {
+          if (client.todos.upsertCardDraft) {
+            await client.todos.upsertCardDraft(targetKey, legacyDraft).catch(err => {
+              console.warn('[TIDYDESK][TODO_DRAFT] Failed migrating localStorage draft:', err);
+            });
+          }
+          try {
+            localStorage.removeItem(storageKey);
+          } catch {
+            // ignore
+          }
+          return legacyDraft;
+        }
+        return sqliteDraft ?? legacyDraft;
+      }
+
+      return legacyDraft;
+    },
+    [client]
+  );
+
+  const saveCardDraft = useCallback(
+    async (scope: string, cardId: string | null, draft: TodoCardLocalDraft): Promise<void> => {
+      const targetKey = cardId ?? 'create';
+      const storageKey = todoCardDraftStorageKey(scope, targetKey);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(draft));
+      } catch (err) {
+        console.warn('[TIDYDESK][TODO_DRAFT] Failed writing localStorage draft:', err);
+      }
+      if (client.isAvailable() && client.todos.upsertCardDraft) {
+        try {
+          await client.todos.upsertCardDraft(targetKey, draft);
+        } catch (err) {
+          console.warn('[TIDYDESK][TODO_DRAFT] Failed writing SQLite draft:', err);
+        }
+      }
+    },
+    [client]
+  );
+
+  const removeCardDraft = useCallback(
+    async (scope: string, cardId: string | null): Promise<void> => {
+      const targetKey = cardId ?? 'create';
+      const storageKey = todoCardDraftStorageKey(scope, targetKey);
+      try {
+        localStorage.removeItem(storageKey);
+      } catch (err) {
+        console.warn('[TIDYDESK][TODO_DRAFT] Failed removing localStorage draft:', err);
+      }
+      if (client.isAvailable() && client.todos.deleteCardDraft) {
+        try {
+          await client.todos.deleteCardDraft(targetKey);
+        } catch (err) {
+          console.warn('[TIDYDESK][TODO_DRAFT] Failed removing SQLite draft:', err);
+        }
+      }
+    },
+    [client]
+  );
+
   const onCommentsUpdated = useCallback((callback: (payload: { cardIds: string[] }) => void) => {
     if (!client.isAvailable() || !client.todos.onCommentsUpdated) {
       return () => {};
@@ -499,6 +712,7 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
     () => ({
       board,
       cards,
+      archivedCards,
       counts,
       unreadSummary,
       latestCommentNotification,
@@ -510,10 +724,15 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       createCard,
       updateCard,
       deleteCard,
+      setCardArchived,
+      archiveDoneCards,
+      listArchivedCards,
       moveCard,
       getCardDetail,
       addAttachmentBytes,
       pickAndAddAttachment,
+      pickAndAddFileAttachment,
+      openOrDownloadAttachment,
       deleteAttachment,
       setCardCover,
       updateAttachmentMeta,
@@ -528,12 +747,16 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       dismissCommentNotification,
       listWorkspaceMembers,
       getAccountSession,
+      loadCardDraft,
+      saveCardDraft,
+      removeCardDraft,
       onCommentsUpdated,
       clearError
     }),
     [
       board,
       cards,
+      archivedCards,
       counts,
       unreadSummary,
       latestCommentNotification,
@@ -545,10 +768,15 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       createCard,
       updateCard,
       deleteCard,
+      setCardArchived,
+      archiveDoneCards,
+      listArchivedCards,
       moveCard,
       getCardDetail,
       addAttachmentBytes,
       pickAndAddAttachment,
+      pickAndAddFileAttachment,
+      openOrDownloadAttachment,
       deleteAttachment,
       setCardCover,
       updateAttachmentMeta,
@@ -563,6 +791,9 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       dismissCommentNotification,
       listWorkspaceMembers,
       getAccountSession,
+      loadCardDraft,
+      saveCardDraft,
+      removeCardDraft,
       onCommentsUpdated,
       clearError
     ]

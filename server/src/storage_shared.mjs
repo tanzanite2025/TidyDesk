@@ -4,12 +4,135 @@ import path from 'node:path';
 import { httpError } from './fs_utils.mjs';
 
 export const SAFE_KEY_RE = /^[a-zA-Z0-9._-]{1,128}$/;
-export const BLOB_SHA_RE = /^(?:thumb|orig)_([a-fA-F0-9]{64})\.[a-z0-9]+$/;
+export const BLOB_SHA_RE = /^(?:thumb|orig|file)_([a-fA-F0-9]{64})\.[a-z0-9]+$/;
+
+export const ALLOWED_DOCUMENT_MIME_BY_EXT = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  markdown: 'text/markdown; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  log: 'text/plain; charset=utf-8',
+  yaml: 'text/yaml; charset=utf-8',
+  yml: 'text/yaml; charset=utf-8',
+  zip: 'application/zip',
+  '7z': 'application/x-7z-compressed'
+};
+
+const EXT_BY_DOCUMENT_MIME = {
+  'application/pdf': 'pdf',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.ms-powerpoint': 'ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'text/csv': 'csv',
+  'application/json': 'json',
+  'application/x-yaml': 'yaml',
+  'text/yaml': 'yaml',
+  'application/zip': 'zip',
+  'application/x-zip-compressed': 'zip',
+  'application/x-7z-compressed': '7z'
+};
+
+const IMAGE_MIME_BY_EXT = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  png: 'image/png',
+  bmp: 'image/bmp',
+  gif: 'image/gif'
+};
 
 export function validateBlobKey(kind, key) {
-  if ((kind !== 'thumb' && kind !== 'original') || !SAFE_KEY_RE.test(key) || key.startsWith('.')) {
-    throw new Error('Invalid media blob key');
+  if (
+    (kind !== 'thumb' && kind !== 'original' && kind !== 'file') ||
+    !SAFE_KEY_RE.test(key) ||
+    key.startsWith('.')
+  ) {
+    throw httpError(400, 'Invalid media blob key');
   }
+}
+
+export function resolveBlobContentType(key) {
+  const ext = path.extname(String(key || '')).replace(/^\./, '').toLowerCase();
+  if (IMAGE_MIME_BY_EXT[ext]) return IMAGE_MIME_BY_EXT[ext];
+  if (ALLOWED_DOCUMENT_MIME_BY_EXT[ext]) return ALLOWED_DOCUMENT_MIME_BY_EXT[ext];
+  return 'application/octet-stream';
+}
+
+export function resolveAllowedFileExtension({ fileName, mimeType }) {
+  const rawExt = path.extname(String(fileName || '')).replace(/^\./, '').toLowerCase();
+  if (rawExt) {
+    if (!Object.prototype.hasOwnProperty.call(ALLOWED_DOCUMENT_MIME_BY_EXT, rawExt)) {
+      throw httpError(
+        400,
+        `不支持的文件附件格式 (.${rawExt})：仅允许 PDF、Office 文档、文本/Markdown/CSV/JSON/YAML 与 ZIP/7Z`
+      );
+    }
+    return rawExt;
+  }
+  const baseMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  const mappedExt = EXT_BY_DOCUMENT_MIME[baseMime];
+  if (!mappedExt) {
+    throw httpError(
+      400,
+      '无法识别或不支持该文件附件类型：仅允许 PDF、Office 文档、文本/Markdown/CSV/JSON/YAML 与 ZIP/7Z'
+    );
+  }
+  return mappedExt;
+}
+
+export function buildMediaPresignPlan({ sha256, mimeType, fileName, kind }) {
+  if (!sha256 || !/^[a-fA-F0-9]{64}$/.test(sha256)) {
+    throw httpError(400, 'Invalid sha256 digest');
+  }
+  const lowerSha = sha256.toLowerCase();
+  const normalizedKind = typeof kind === 'string' ? kind.trim().toLowerCase() : 'image';
+  if (normalizedKind === 'file') {
+    const ext = resolveAllowedFileExtension({ fileName, mimeType });
+    const fileKey = `file_${lowerSha}.${ext}`;
+    return {
+      kind: 'file',
+      lowerSha,
+      fileKey,
+      fileUploadPath: `/api/v1/media/blob/file/${fileKey}`
+    };
+  }
+  if (normalizedKind !== 'image') {
+    throw httpError(400, 'Invalid presign media kind');
+  }
+  const baseMime = String(mimeType || '').trim().toLowerCase();
+  const ext =
+    baseMime === 'image/jpeg'
+      ? 'jpg'
+      : baseMime === 'image/webp'
+        ? 'webp'
+        : baseMime === 'image/bmp'
+          ? 'bmp'
+          : baseMime === 'image/gif'
+            ? 'gif'
+            : 'png';
+  const thumbKey = `thumb_${lowerSha}.png`;
+  const originalKey = `orig_${lowerSha}.${ext}`;
+  return {
+    kind: 'image',
+    lowerSha,
+    thumbKey,
+    originalKey,
+    thumbUploadPath: `/api/v1/media/blob/thumb/${thumbKey}`,
+    originalUploadPath: `/api/v1/media/blob/original/${originalKey}`
+  };
 }
 
 export function extractLegacyScopedRecords(legacyObj) {

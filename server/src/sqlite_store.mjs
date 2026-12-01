@@ -7,6 +7,7 @@ import {
   archiveLegacyJsonFile,
   assertCanDeleteCardComment,
   assertInviteUsable,
+  buildMediaPresignPlan,
   canManageWorkspaceInvites,
   computeInviteExpiryMs,
   extractLegacyScopedRecords,
@@ -462,19 +463,27 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
     return true;
   }
 
-  function presignMedia({ sha256, mimeType, workspaceId = 'default' }) {
-    if (!sha256 || !/^[a-fA-F0-9]{64}$/.test(sha256)) {
-      throw new Error('Invalid sha256 digest');
+  function presignMedia({ sha256, mimeType, fileName, kind, workspaceId = 'default' }) {
+    const plan = buildMediaPresignPlan({ sha256, mimeType, fileName, kind });
+    const existing = stmtGetMedia.get(plan.lowerSha);
+    if (plan.kind === 'file') {
+      const filePath = safeBlobPath(blobsDir, 'file', plan.fileKey);
+      const deduplicated = Boolean(existing && filePath && fs.existsSync(filePath));
+      if (deduplicated) {
+        withImmediateTransaction(db, () => {
+          grantMediaWorkspace(plan.lowerSha, workspaceId);
+        });
+      }
+      return {
+        deduplicated,
+        kind: 'file',
+        fileKey: plan.fileKey,
+        fileUploadPath: plan.fileUploadPath
+      };
     }
-    const lowerSha = sha256.toLowerCase();
-    const ext =
-      mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
-    const thumbKey = `thumb_${lowerSha}.png`;
-    const originalKey = `orig_${lowerSha}.${ext}`;
 
-    const thumbPath = safeBlobPath(blobsDir, 'thumb', thumbKey);
-    const origPath = safeBlobPath(blobsDir, 'original', originalKey);
-    const existing = stmtGetMedia.get(lowerSha);
+    const thumbPath = safeBlobPath(blobsDir, 'thumb', plan.thumbKey);
+    const origPath = safeBlobPath(blobsDir, 'original', plan.originalKey);
     const deduplicated = Boolean(
       existing &&
         thumbPath &&
@@ -484,16 +493,16 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
     );
     if (deduplicated) {
       withImmediateTransaction(db, () => {
-        grantMediaWorkspace(lowerSha, workspaceId);
+        grantMediaWorkspace(plan.lowerSha, workspaceId);
       });
     }
 
     return {
       deduplicated,
-      thumbKey,
-      originalKey,
-      thumbUploadPath: `/api/v1/media/blob/thumb/${thumbKey}`,
-      originalUploadPath: `/api/v1/media/blob/original/${originalKey}`
+      thumbKey: plan.thumbKey,
+      originalKey: plan.originalKey,
+      thumbUploadPath: plan.thumbUploadPath,
+      originalUploadPath: plan.originalUploadPath
     };
   }
 
@@ -503,7 +512,7 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
     const effectiveSha = headerSha || keySha;
     if (effectiveSha) {
       const patch =
-        kind === 'original'
+        kind === 'original' || kind === 'file'
           ? { originalKey: key, sizeBytes: buffer.length, uploadedAt: String(Date.now()) }
           : { thumbKey: key };
       withImmediateTransaction(db, () => {

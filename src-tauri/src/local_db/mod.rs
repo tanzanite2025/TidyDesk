@@ -105,6 +105,16 @@ CREATE TABLE IF NOT EXISTS card_comment_reads (
 );
 "#;
 
+const SCHEMA_VERSION_4: i64 = 4;
+
+const SCHEMA_V4_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS todo_drafts (
+  target_key TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+"#;
+
 pub fn local_workspace_db_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
@@ -183,6 +193,17 @@ pub fn open_workspace_db_at(db_path: &Path) -> Result<Connection, String> {
         ],
     )
     .map_err(|err| format!("记录 Schema Migration v3 失败: {err}"))?;
+    tx.execute_batch(SCHEMA_V4_SQL)
+        .map_err(|err| format!("初始化本地 SQLite Schema v4 失败: {err}"))?;
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![
+            SCHEMA_VERSION_4,
+            "todo_drafts_schema",
+            crate::timestamp_string()
+        ],
+    )
+    .map_err(|err| format!("记录 Schema Migration v4 失败: {err}"))?;
     tx.commit()
         .map_err(|err| format!("提交数据库迁移事务失败: {err}"))?;
 
@@ -491,6 +512,59 @@ mod tests {
         assert_eq!(reads_count, 0);
 
         drop(v3_conn);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn open_workspace_db_migrates_v3_to_v4_and_preserves_reads() {
+        let db_path = temp_db_path("migrate-v4");
+        let dir = db_path.parent().unwrap();
+        fs::create_dir_all(dir).unwrap();
+
+        {
+            let v3_conn = Connection::open(&db_path).unwrap();
+            v3_conn.execute_batch(SCHEMA_V1_SQL).unwrap();
+            v3_conn.execute_batch(SCHEMA_V2_SQL).unwrap();
+            v3_conn.execute_batch(SCHEMA_V3_SQL).unwrap();
+            v3_conn
+                .execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, 'initial_workspace_schema', '100'), (2, 'card_comments_schema', '100'), (3, 'card_comment_reads_schema', '100')",
+                    [],
+                )
+                .unwrap();
+            v3_conn
+                .execute(
+                    "INSERT INTO card_comment_reads (card_id, last_read_at, updated_at) VALUES ('card-1', '500', '500')",
+                    [],
+                )
+                .unwrap();
+        }
+
+        let v4_conn = open_workspace_db_at(&db_path).unwrap();
+        let v4_recorded: i64 = v4_conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 4",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(v4_recorded, 1);
+
+        let preserved_read: String = v4_conn
+            .query_row(
+                "SELECT last_read_at FROM card_comment_reads WHERE card_id = 'card-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(preserved_read, "500");
+
+        let drafts_count: i64 = v4_conn
+            .query_row("SELECT COUNT(*) FROM todo_drafts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(drafts_count, 0);
+
+        drop(v4_conn);
         let _ = fs::remove_dir_all(dir);
     }
 }

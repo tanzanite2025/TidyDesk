@@ -231,13 +231,35 @@ function rankAfterValue(lower: string): string {
   return `${lower}V`;
 }
 
+function rankBetweenValues(lower: string, upper: string): string {
+  const maxLen = Math.max(lower.length, upper.length);
+  let out = '';
+  for (let i = 0; i <= maxLen; i += 1) {
+    const loIdx = i < lower.length ? RANK_ALPHABET.indexOf(lower[i]) : 0;
+    const hiIdx = i < upper.length ? RANK_ALPHABET.indexOf(upper[i]) : RANK_ALPHABET.length;
+    const safeLo = loIdx >= 0 ? loIdx : 0;
+    const safeHi = hiIdx >= 0 ? hiIdx : RANK_ALPHABET.length;
+    if (safeHi - safeLo > 1) {
+      return `${out}${RANK_ALPHABET[Math.floor((safeLo + safeHi) / 2)]}`;
+    }
+    out += i < lower.length ? lower[i] : RANK_ALPHABET[0];
+  }
+  return `${lower}V`;
+}
+
 export function computePositionForColumn(
   existingCards: TodoCard[],
   columnId: string,
-  beforeId?: string
+  beforeId?: string,
+  options?: { mode?: 'prepend' | 'append'; excludeCardId?: string }
 ): string {
   const sorted = existingCards
-    .filter(c => !c.deletedAt && c.columnId === columnId)
+    .filter(
+      c =>
+        !c.deletedAt &&
+        c.columnId === columnId &&
+        (!options?.excludeCardId || c.id !== options.excludeCardId)
+    )
     .sort(compareCardsByPosition);
   if (sorted.length === 0) return '000G';
 
@@ -250,9 +272,15 @@ export function computePositionForColumn(
       const prev = sorted[idx - 1].position;
       const next = sorted[idx].position;
       if (prev && next && prev < next) {
-        return `${prev}V`;
+        return rankBetweenValues(prev, next);
       }
+      if (next) return rankBeforeValue(next);
     }
+  }
+
+  if (options?.mode === 'append') {
+    const tail = sorted[sorted.length - 1]?.position;
+    return tail ? rankAfterValue(tail) : rankAfterValue('000G');
   }
 
   const head = sorted[0]?.position;

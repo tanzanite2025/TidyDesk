@@ -3,7 +3,7 @@ export interface TodoColumn {
   title: string;
 }
 
-export type TodoAttachmentKind = 'image' | 'video';
+export type TodoAttachmentKind = 'image' | 'video' | 'file';
 export type TodoAttachmentOrientation = 'portrait' | 'landscape' | 'square';
 export type TodoAttachmentPreviewMode = 'cover' | 'contain';
 
@@ -85,12 +85,20 @@ export function normalizeTodoPriority(raw?: string | null): TodoPriority {
   return 'normal';
 }
 
+export type TodoRecurrence = 'none' | 'daily' | 'weekly' | 'monthly';
+
 export interface TodoCard {
   id: string;
   boardId: string;
   columnId: string;
   title: string;
   priority?: TodoPriority;
+  dueDate?: string | null;
+  dueTime?: string | null;
+  recurrence?: TodoRecurrence;
+  recurrenceSpawnedCardId?: string | null;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
   summaryText?: string;
   content?: string;
   tags: string[];
@@ -228,6 +236,12 @@ export interface CreateTodoCardInput {
   content?: string;
   columnId?: string;
   priority?: TodoPriority;
+  dueDate?: string | null;
+  dueTime?: string | null;
+  recurrence?: TodoRecurrence;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
+  tags?: string[];
   subtasks?: TodoSubtaskInput[];
 }
 
@@ -237,6 +251,11 @@ export interface UpdateTodoCardInput {
   content?: string;
   columnId?: string;
   priority?: TodoPriority;
+  dueDate?: string | null;
+  dueTime?: string | null;
+  recurrence?: TodoRecurrence;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
   tags?: string[];
   archived?: boolean;
   subtasks?: TodoSubtaskInput[];
@@ -251,8 +270,15 @@ export interface MoveTodoCardInput {
 export interface AddTodoAttachmentBytesInput {
   cardId: string;
   subtaskId?: string | null;
+  kind?: 'image' | 'file';
   fileName: string;
   bytes: number[];
+}
+
+export interface OpenTodoAttachmentFileInput {
+  cardId: string;
+  subtaskId?: string | null;
+  attachmentId: string;
 }
 
 export interface DeleteTodoAttachmentInput {
@@ -277,6 +303,19 @@ export interface UpdateTodoAttachmentMetaInput {
 export interface PickTodoAttachmentResult {
   canceled: boolean;
   state?: TodoState;
+}
+
+export interface ArchiveDoneTodoCardsResult {
+  archivedCount: number;
+  state: TodoState;
+}
+
+export interface ArchivedTodoCardsPage {
+  items: TodoCard[];
+  total: number;
+  hasMore: boolean;
+  offset: number;
+  limit: number;
 }
 
 export interface TodoCardComment {

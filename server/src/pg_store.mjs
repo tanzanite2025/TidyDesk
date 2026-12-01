@@ -6,6 +6,7 @@ import { mergeCardOnServer } from './merge.mjs';
 import {
   assertCanDeleteCardComment,
   assertInviteUsable,
+  buildMediaPresignPlan,
   canManageWorkspaceInvites,
   computeInviteExpiryMs,
   extractShaFromBlobKey,
@@ -15,6 +16,7 @@ import {
   normalizeInviteMaxUses,
   normalizeInviteRole,
   normalizeWorkspaceTitle,
+  resolveBlobContentType,
   resolveJoinedRole,
   validateBlobKey
 } from './storage_shared.mjs';
@@ -386,49 +388,54 @@ export function createPostgresSyncStore({ pg, blobStore, ensureSchema, ownsPg = 
     return true;
   }
 
-  async function presignMedia({ sha256, mimeType, workspaceId = 'default' }) {
+  async function presignMedia({ sha256, mimeType, fileName, kind, workspaceId = 'default' }) {
     await ensureSchema();
-    if (!sha256 || !/^[a-fA-F0-9]{64}$/.test(sha256)) {
-      throw new Error('Invalid sha256 digest');
+    const plan = buildMediaPresignPlan({ sha256, mimeType, fileName, kind });
+    const existing = (
+      await pg.query('SELECT sha256 FROM media_meta WHERE sha256 = $1', [plan.lowerSha])
+    ).rows[0];
+    if (plan.kind === 'file') {
+      const hasFile = existing ? await blobStore.hasBlob('file', plan.fileKey) : false;
+      const deduplicated = Boolean(existing && hasFile);
+      if (deduplicated) {
+        await pg.withTransaction(tx => grantMediaWorkspace(tx, plan.lowerSha, workspaceId));
+      }
+      return {
+        deduplicated,
+        kind: 'file',
+        fileKey: plan.fileKey,
+        fileUploadPath: plan.fileUploadPath
+      };
     }
-    const lowerSha = sha256.toLowerCase();
-    const ext =
-      mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
-    const thumbKey = `thumb_${lowerSha}.png`;
-    const originalKey = `orig_${lowerSha}.${ext}`;
 
-    const existing = (await pg.query('SELECT sha256 FROM media_meta WHERE sha256 = $1', [lowerSha]))
-      .rows[0];
-    const hasBlobs = existing ? await blobStore.hasBlobPair(thumbKey, originalKey) : false;
+    const hasBlobs = existing
+      ? await blobStore.hasBlobPair(plan.thumbKey, plan.originalKey)
+      : false;
     const deduplicated = Boolean(existing && hasBlobs);
     if (deduplicated) {
-      await pg.withTransaction(tx => grantMediaWorkspace(tx, lowerSha, workspaceId));
+      await pg.withTransaction(tx => grantMediaWorkspace(tx, plan.lowerSha, workspaceId));
     }
 
     return {
       deduplicated,
-      thumbKey,
-      originalKey,
-      thumbUploadPath: `/api/v1/media/blob/thumb/${thumbKey}`,
-      originalUploadPath: `/api/v1/media/blob/original/${originalKey}`
+      thumbKey: plan.thumbKey,
+      originalKey: plan.originalKey,
+      thumbUploadPath: plan.thumbUploadPath,
+      originalUploadPath: plan.originalUploadPath
     };
   }
 
   async function writeBlob({ kind, key, buffer, sha256, workspaceId = 'default' }) {
     await ensureSchema();
     validateBlobKey(kind, key);
-    const contentType = key.endsWith('.jpg')
-      ? 'image/jpeg'
-      : key.endsWith('.webp')
-        ? 'image/webp'
-        : 'image/png';
+    const contentType = resolveBlobContentType(key);
     await blobStore.writeBlob(kind, key, buffer, contentType);
     const keySha = extractShaFromBlobKey(key);
     const headerSha = sha256 && /^[a-fA-F0-9]{64}$/.test(sha256) ? sha256.toLowerCase() : null;
     const effectiveSha = headerSha || keySha;
     if (effectiveSha) {
       const patch =
-        kind === 'original'
+        kind === 'original' || kind === 'file'
           ? { originalKey: key, sizeBytes: buffer.length, uploadedAt: String(Date.now()) }
           : { thumbKey: key };
       await pg.withTransaction(tx => grantMediaWorkspace(tx, effectiveSha, workspaceId, patch));

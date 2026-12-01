@@ -5,6 +5,7 @@ import type {
   DeleteTodoAttachmentInput,
   DeleteTodoCommentInput,
   MoveTodoCardInput,
+  OpenTodoAttachmentFileInput,
   SetTodoCardCoverInput,
   TodoAttachment,
   TodoCard,
@@ -18,6 +19,14 @@ import type {
 } from '../types/todo';
 import { normalizeTodoPriority } from '../types/todo';
 import { computeUnreadCommentSummary, truncateCommentPreview } from '../modules/todos/commentUtils';
+import { queryArchivedCardsPage } from '../modules/todos/archiveAndWorkspace';
+import {
+  advanceDueDateByRecurrence,
+  normalizeDueTimeInput,
+  normalizeTodoRecurrence
+} from '../modules/todos/dueAndAssignee';
+import { resolveDocumentMimeType } from '../modules/todos/mediaUtils';
+import { normalizeTodoTags } from '../modules/todos/tagsAndFilter';
 import type { NativeTodosClient } from './types';
 import type { WebHttpContext } from './web-http-context';
 import {
@@ -60,8 +69,9 @@ export function createWebTodosModule(
     throw createHttpStatusError(message, res.status);
   };
   const resolveAuthorizedBlobUrl = async (
-    kind: 'thumb' | 'original',
-    key?: string
+    kind: 'thumb' | 'original' | 'file',
+    key?: string,
+    downloadName?: string
   ): Promise<string | undefined> => {
     const active = ctx.getSession();
     if (!key || !active) return undefined;
@@ -75,8 +85,9 @@ export function createWebTodosModule(
 
     const promise = (async () => {
       try {
+        const nameParam = downloadName ? `&name=${encodeURIComponent(downloadName)}` : '';
         const res = await fetch(
-          `${active.serverEndpoint}/api/v1/media/blob/${kind}/${encodeURIComponent(key)}?workspaceId=${encodeURIComponent(wsId)}`,
+          `${active.serverEndpoint}/api/v1/media/blob/${kind}/${encodeURIComponent(key)}?workspaceId=${encodeURIComponent(wsId)}${nameParam}`,
           { headers: ctx.authHeaders(active) }
         );
         if (!res.ok) return undefined;
@@ -100,6 +111,9 @@ export function createWebTodosModule(
     att: TodoAttachment,
     includeOriginals: boolean
   ): Promise<TodoAttachment> => {
+    if (att.kind === 'file') {
+      return att;
+    }
     const thumbKey = att.remoteThumbKey;
     const origKey = att.remoteOriginalKey;
     const thumbPromise = thumbKey
@@ -139,11 +153,12 @@ export function createWebTodosModule(
     const allAtts = [...cardAtts, ...enrichedSubs.flatMap(s => s.attachments || [])];
 
     const previews: TodoAttachment[] = [];
+    const visualAtts = allAtts.filter(a => a.kind !== 'file');
     if (raw.coverAttachmentId) {
-      const cover = allAtts.find(a => a.id === raw.coverAttachmentId);
+      const cover = visualAtts.find(a => a.id === raw.coverAttachmentId);
       if (cover) previews.push(cover);
     }
-    for (const att of allAtts) {
+    for (const att of visualAtts) {
       if (previews.length >= 2) break;
       if (!previews.some(p => p.id === att.id)) previews.push(att);
     }
@@ -420,35 +435,46 @@ export function createWebTodosModule(
     hadPulledCommentsOnce = false;
   };
 
-  const pushCardMutation = (
-    card: TodoCard,
-    operation: 'upsert' | 'delete' = 'upsert'
+  const pushCardMutationsBatch = (
+    items: Array<{ card: TodoCard; operation?: 'upsert' | 'delete' }>
   ): Promise<TodoState> =>
     ctx.runSerializedSync(async () => {
       ctx.requireActiveOrDetachedScope();
+      if (items.length === 0) {
+        return buildTodoStateSnapshot();
+      }
       const active = ctx.getSession();
-      const cardPayload = {
-        ...card,
-        baseRevision: card.revision ?? 0
-      };
+      const normalizedItems = items.map(item => {
+        const operation = item.operation ?? 'upsert';
+        return {
+          card: item.card,
+          operation,
+          payload: {
+            ...item.card,
+            baseRevision: item.card.revision ?? 0
+          }
+        };
+      });
 
-      const commitLocal = async (queueOffline: boolean, mergedCard?: TodoCard) => {
-        if (operation === 'delete') {
-          ctx.cardsById.delete(card.id);
-        } else if (mergedCard) {
-          ctx.cardsById.set(card.id, mergedCard);
-        } else {
-          ctx.cardsById.set(card.id, card);
+      const commitLocal = async (queueOffline: boolean, mergedCards: TodoCard[] = []) => {
+        const mergedMap = new Map(mergedCards.map(mc => [mc.id, mc]));
+        for (const item of normalizedItems) {
+          if (item.operation === 'delete') {
+            ctx.cardsById.delete(item.card.id);
+          } else {
+            ctx.cardsById.set(item.card.id, mergedMap.get(item.card.id) || item.card);
+          }
+          if (queueOffline) {
+            ctx.enqueueOfflineMutation({
+              entityKind: 'card',
+              entityId: item.card.id,
+              operation: item.operation,
+              payload: item.payload,
+              updatedAt: item.card.updatedAt || String(Date.now())
+            });
+          }
         }
-        if (queueOffline) {
-          ctx.enqueueOfflineMutation({
-            entityKind: 'card',
-            entityId: card.id,
-            operation,
-            payload: cardPayload,
-            updatedAt: card.updatedAt || String(Date.now())
-          });
-        } else {
+        if (!queueOffline) {
           ctx.persistScopeSnapshot();
         }
         const state = await buildTodoStateSnapshot();
@@ -466,14 +492,12 @@ export function createWebTodosModule(
           headers: ctx.authHeaders(active, 'application/json'),
           body: JSON.stringify({
             workspaceId: ctx.resolveWorkspaceId(active),
-            entries: [
-              {
-                entityKind: 'card',
-                entityId: card.id,
-                operation,
-                payload: cardPayload
-              }
-            ]
+            entries: normalizedItems.map(item => ({
+              entityKind: 'card',
+              entityId: item.card.id,
+              operation: item.operation,
+              payload: item.payload
+            }))
           })
         });
         if (!res.ok) {
@@ -486,7 +510,7 @@ export function createWebTodosModule(
         if (pushed.nextCursor) {
           ctx.recordSyncCursor(pushed.nextCursor);
         }
-        return commitLocal(false, pushed.mergedCards?.[0]);
+        return commitLocal(false, pushed.mergedCards || []);
       } catch (err) {
         if (isTransientSyncError(err)) {
           return commitLocal(true);
@@ -494,6 +518,72 @@ export function createWebTodosModule(
         throw err;
       }
     });
+
+  const pushCardMutation = (
+    card: TodoCard,
+    operation: 'upsert' | 'delete' = 'upsert'
+  ): Promise<TodoState> => pushCardMutationsBatch([{ card, operation }]);
+
+  const maybeBuildRecurringSpawn = (
+    previousCard: TodoCard,
+    nextCard: TodoCard,
+    now: string
+  ): { updated: TodoCard; spawned: TodoCard | null } => {
+    const rec = normalizeTodoRecurrence(nextCard.recurrence);
+    if (
+      previousCard.columnId === 'done' ||
+      nextCard.columnId !== 'done' ||
+      nextCard.deletedAt ||
+      nextCard.archived ||
+      rec === 'none' ||
+      nextCard.recurrenceSpawnedCardId
+    ) {
+      return { updated: nextCard, spawned: null };
+    }
+    const nextDueDate = advanceDueDateByRecurrence(nextCard.dueDate, rec);
+    const existingList = Array.from(ctx.cardsById.values());
+    const spawnedId = createUuid();
+    const spawned: TodoCard = {
+      id: spawnedId,
+      boardId: nextCard.boardId,
+      columnId: 'todo',
+      title: nextCard.title,
+      priority: normalizeTodoPriority(nextCard.priority),
+      dueDate: nextDueDate,
+      dueTime: nextCard.dueDate ? nextCard.dueTime ?? null : null,
+      recurrence: rec,
+      recurrenceSpawnedCardId: null,
+      assigneeId: nextCard.assigneeId ?? null,
+      assigneeName: nextCard.assigneeName ?? null,
+      content: nextCard.content || '',
+      tags: [...(nextCard.tags || [])],
+      archived: false,
+      subtasks: (nextCard.subtasks || [])
+        .filter(sub => !sub.deletedAt)
+        .map((sub, idx) => ({
+          id: createUuid(),
+          title: sub.title,
+          completed: false,
+          position: String(idx).padStart(4, '0'),
+          attachments: [],
+          deletedAt: null,
+          createdAt: now,
+          updatedAt: now
+        })),
+      attachments: [],
+      coverAttachmentId: null,
+      position: computePositionForColumn(existingList, 'todo', undefined, { mode: 'prepend' }),
+      revision: 0,
+      updatedBy: nextCard.updatedBy,
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    return {
+      updated: { ...nextCard, recurrenceSpawnedCardId: spawnedId },
+      spawned
+    };
+  };
 
   const client: NativeTodosClient = {
     readState: () => pullLatest(),
@@ -503,14 +593,26 @@ export function createWebTodosModule(
       const now = String(Date.now());
       const existing = Array.from(ctx.cardsById.values());
       const colId = payload.columnId || 'todo';
+      const dueDate = payload.dueDate ? payload.dueDate.trim() || null : null;
+      const dueTime = dueDate ? normalizeDueTimeInput(payload.dueTime) : null;
+      const recurrence = normalizeTodoRecurrence(payload.recurrence);
       const card: TodoCard = {
         id: createUuid(),
         boardId: DEFAULT_MOBILE_BOARD.id,
         columnId: colId,
         title: (payload.title || '').trim() || '新待办',
         priority: normalizeTodoPriority(payload.priority),
+        dueDate,
+        dueTime,
+        recurrence,
+        recurrenceSpawnedCardId: null,
+        assigneeId: payload.assigneeId ? payload.assigneeId.trim() || null : null,
+        assigneeName:
+          payload.assigneeId && payload.assigneeId.trim()
+            ? payload.assigneeName?.trim() || null
+            : null,
         content: payload.content || '',
-        tags: [],
+        tags: normalizeTodoTags(payload.tags),
         archived: false,
         subtasks: (payload.subtasks || []).map((s, idx) => ({
           id: s.id || createUuid(),
@@ -567,6 +669,20 @@ export function createWebTodosModule(
         }
       }
 
+      const nextDueDate =
+        payload.dueDate !== undefined
+          ? payload.dueDate?.trim() || null
+          : (existing.dueDate ?? null);
+      const nextDueTime = !nextDueDate
+        ? null
+        : payload.dueTime !== undefined
+          ? normalizeDueTimeInput(payload.dueTime)
+          : (existing.dueTime ?? null);
+      const nextRecurrence =
+        payload.recurrence !== undefined
+          ? normalizeTodoRecurrence(payload.recurrence)
+          : normalizeTodoRecurrence(existing.recurrence);
+
       const updated: TodoCard = {
         ...existing,
         title: payload.title !== undefined ? payload.title.trim() || '未命名待办' : existing.title,
@@ -575,12 +691,68 @@ export function createWebTodosModule(
         priority: payload.priority !== undefined
           ? normalizeTodoPriority(payload.priority)
           : normalizeTodoPriority(existing.priority),
-        tags: payload.tags ?? existing.tags,
+        dueDate: nextDueDate,
+        dueTime: nextDueTime,
+        recurrence: nextRecurrence,
+        assigneeId:
+          payload.assigneeId !== undefined
+            ? payload.assigneeId?.trim() || null
+            : (existing.assigneeId ?? null),
+        assigneeName:
+          payload.assigneeId !== undefined
+            ? payload.assigneeId?.trim()
+              ? payload.assigneeName?.trim() || null
+              : null
+            : payload.assigneeName !== undefined
+              ? payload.assigneeName?.trim() || null
+              : (existing.assigneeName ?? null),
+        tags: payload.tags !== undefined ? normalizeTodoTags(payload.tags) : existing.tags,
         archived: payload.archived ?? existing.archived,
         subtasks: nextSubs ?? existing.subtasks,
         updatedAt: now
       };
-      return pushCardMutation(updated, 'upsert');
+      const { updated: finalCard, spawned } = maybeBuildRecurringSpawn(existing, updated, now);
+      if (spawned) {
+        return pushCardMutationsBatch([
+          { card: finalCard, operation: 'upsert' },
+          { card: spawned, operation: 'upsert' }
+        ]);
+      }
+      return pushCardMutation(finalCard, 'upsert');
+    },
+    archiveDoneCards: async () => {
+      const doneTargets = Array.from(ctx.cardsById.values()).filter(
+        card => !card.deletedAt && !card.archived && card.columnId === 'done'
+      );
+      if (doneTargets.length === 0) {
+        const state = await buildTodoStateSnapshot();
+        return { archivedCount: 0, state };
+      }
+      const now = String(Date.now());
+      const mutations = doneTargets.map(card => ({
+        card: {
+          ...card,
+          archived: true,
+          updatedAt: now
+        },
+        operation: 'upsert' as const
+      }));
+      const state = await pushCardMutationsBatch(mutations);
+      return {
+        archivedCount: doneTargets.length,
+        state
+      };
+    },
+    listArchivedCards: async params => {
+      const rawCards = Array.from(ctx.cardsById.values()).filter(
+        c => !c.deletedAt && Boolean(c.archived)
+      );
+      const pageRaw = queryArchivedCardsPage(rawCards, params);
+      const items = await Promise.all(pageRaw.items.map(card => enrichSummaryCard(card, false)));
+      return {
+        ...pageRaw,
+        items
+      };
     },
     deleteCard: async (cardId: string) => {
       const existing = ctx.cardsById.get(cardId);
@@ -590,15 +762,27 @@ export function createWebTodosModule(
     moveCard: async (payload: MoveTodoCardInput) => {
       const existing = ctx.cardsById.get(payload.id);
       if (!existing) throw new Error('Todo card not found');
+      const now = String(Date.now());
       const pos = computePositionForColumn(
         Array.from(ctx.cardsById.values()),
         payload.columnId,
-        payload.beforeId
+        payload.beforeId,
+        { mode: 'append', excludeCardId: payload.id }
       );
-      return pushCardMutation(
-        { ...existing, columnId: payload.columnId, position: pos, updatedAt: String(Date.now()) },
-        'upsert'
-      );
+      const moved: TodoCard = {
+        ...existing,
+        columnId: payload.columnId,
+        position: pos,
+        updatedAt: now
+      };
+      const { updated: finalCard, spawned } = maybeBuildRecurringSpawn(existing, moved, now);
+      if (spawned) {
+        return pushCardMutationsBatch([
+          { card: finalCard, operation: 'upsert' },
+          { card: spawned, operation: 'upsert' }
+        ]);
+      }
+      return pushCardMutation(finalCard, 'upsert');
     },
     getCardDetail: async (cardId: string) => {
       const card = ctx.cardsById.get(cardId);
@@ -608,87 +792,148 @@ export function createWebTodosModule(
     addAttachmentBytes: async (payload: AddTodoAttachmentBytesInput) => {
       const active = ctx.getSession();
       if (!active) {
-        throw new Error('当前处于离线连续模式，图片附件暂不支持离线上传，请联网重登后再试');
+        throw new Error('当前处于离线连续模式，图片/文件附件暂不支持离线上传，请联网重登后再试');
       }
       const existing = ctx.cardsById.get(payload.cardId);
       if (!existing) throw new Error('Todo card not found');
       const rawBytes = new Uint8Array(payload.bytes);
-      const ext = payload.fileName.toLowerCase();
-      const mimeType =
-        ext.endsWith('.jpg') || ext.endsWith('.jpeg')
-          ? 'image/jpeg'
-          : ext.endsWith('.webp')
-            ? 'image/webp'
-            : 'image/png';
-      const [sha256, dims] = await Promise.all([
-        computeSha256Hex(rawBytes),
-        createThumbAndDimensions(rawBytes, mimeType)
-      ]);
-
+      const isFileKind = payload.kind === 'file';
+      const sha256 = await computeSha256Hex(rawBytes);
       const wsId = ctx.resolveWorkspaceId(active);
       const wsQuery = `?workspaceId=${encodeURIComponent(wsId)}`;
-      const presignRes = await fetch(`${active.serverEndpoint}/api/v1/media/presign${wsQuery}`, {
-        method: 'POST',
-        headers: ctx.authHeaders(active, 'application/json'),
-        body: JSON.stringify({ sha256, mimeType, workspaceId: wsId })
-      });
-      if (!presignRes.ok) {
-        handleUnauthorizedResponse(presignRes, `媒体上传预检失败 (${presignRes.status})`);
-      }
-      const presigned = (await presignRes.json()) as {
-        deduplicated: boolean;
-        thumbKey: string;
-        originalKey: string;
-        thumbUploadPath: string;
-        originalUploadPath: string;
-      };
 
-      if (!presigned.deduplicated) {
-        const uploadPart = async (pathOrUrl: string, bodyBytes: Uint8Array) => {
-          const separator = pathOrUrl.includes('?') ? '&' : '?';
+      let att: TodoAttachment;
+      const now = String(Date.now());
+      if (isFileKind) {
+        const mimeType = resolveDocumentMimeType(payload.fileName);
+        if (!mimeType) {
+          throw new Error(`不支持的文件附件格式: ${payload.fileName}`);
+        }
+        const presignRes = await fetch(`${active.serverEndpoint}/api/v1/media/presign${wsQuery}`, {
+          method: 'POST',
+          headers: ctx.authHeaders(active, 'application/json'),
+          body: JSON.stringify({
+            sha256,
+            mimeType,
+            fileName: payload.fileName,
+            kind: 'file',
+            workspaceId: wsId
+          })
+        });
+        if (!presignRes.ok) {
+          handleUnauthorizedResponse(presignRes, `文件上传预检失败 (${presignRes.status})`);
+        }
+        const presigned = (await presignRes.json()) as {
+          deduplicated: boolean;
+          fileKey?: string;
+          fileUploadPath?: string;
+        };
+        if (!presigned.fileKey || !presigned.fileUploadPath) {
+          throw new Error('服务端尚未支持通用文件附件接口，请升级同步服务端');
+        }
+        if (!presigned.deduplicated) {
+          const separator = presigned.fileUploadPath.includes('?') ? '&' : '?';
           const up = await fetch(
-            `${active.serverEndpoint}${pathOrUrl}${separator}workspaceId=${encodeURIComponent(wsId)}`,
+            `${active.serverEndpoint}${presigned.fileUploadPath}${separator}workspaceId=${encodeURIComponent(wsId)}`,
             {
               method: 'PUT',
               headers: {
                 ...ctx.authHeaders(active),
                 'x-tidydesk-sha256': sha256
               },
-              body: bodyBytes.buffer.slice(
-                bodyBytes.byteOffset,
-                bodyBytes.byteOffset + bodyBytes.byteLength
+              body: rawBytes.buffer.slice(
+                rawBytes.byteOffset,
+                rawBytes.byteOffset + rawBytes.byteLength
               ) as ArrayBuffer
             }
           );
-          if (!up.ok) handleUnauthorizedResponse(up, `上传媒体文件失败 (${up.status})`);
+          if (!up.ok) handleUnauthorizedResponse(up, `上传文件附件失败 (${up.status})`);
+        }
+        att = {
+          id: createUuid(),
+          kind: 'file',
+          originalName: payload.fileName,
+          fileName: presigned.fileKey,
+          width: 0,
+          height: 0,
+          sha256,
+          syncState: 'synced',
+          remoteOriginalKey: presigned.fileKey,
+          sizeBytes: rawBytes.length,
+          mimeType,
+          createdAt: now
         };
-        await uploadPart(presigned.thumbUploadPath, dims.thumbBytes);
-        await uploadPart(presigned.originalUploadPath, rawBytes);
-      }
+      } else {
+        const ext = payload.fileName.toLowerCase();
+        const mimeType =
+          ext.endsWith('.jpg') || ext.endsWith('.jpeg')
+            ? 'image/jpeg'
+            : ext.endsWith('.webp')
+              ? 'image/webp'
+              : 'image/png';
+        const dims = await createThumbAndDimensions(rawBytes, mimeType);
+        const presignRes = await fetch(`${active.serverEndpoint}/api/v1/media/presign${wsQuery}`, {
+          method: 'POST',
+          headers: ctx.authHeaders(active, 'application/json'),
+          body: JSON.stringify({ sha256, mimeType, workspaceId: wsId })
+        });
+        if (!presignRes.ok) {
+          handleUnauthorizedResponse(presignRes, `媒体上传预检失败 (${presignRes.status})`);
+        }
+        const presigned = (await presignRes.json()) as {
+          deduplicated: boolean;
+          thumbKey: string;
+          originalKey: string;
+          thumbUploadPath: string;
+          originalUploadPath: string;
+        };
 
-      const now = String(Date.now());
-      const orientation =
-        dims.height > dims.width ? 'portrait' : dims.width > dims.height ? 'landscape' : 'square';
-      const att: TodoAttachment = {
-        id: createUuid(),
-        kind: 'image',
-        originalName: payload.fileName,
-        fileName: presigned.originalKey,
-        thumbFileName: presigned.thumbKey,
-        width: dims.width,
-        height: dims.height,
-        aspectRatio: Number((dims.width / dims.height).toFixed(4)),
-        orientation,
-        focalPoint: orientation === 'portrait' ? { x: 0.5, y: 0.36 } : { x: 0.5, y: 0.5 },
-        previewMode: 'cover',
-        sha256,
-        syncState: 'synced',
-        remoteThumbKey: presigned.thumbKey,
-        remoteOriginalKey: presigned.originalKey,
-        sizeBytes: rawBytes.length,
-        mimeType,
-        createdAt: now
-      };
+        if (!presigned.deduplicated) {
+          const uploadPart = async (pathOrUrl: string, bodyBytes: Uint8Array) => {
+            const separator = pathOrUrl.includes('?') ? '&' : '?';
+            const up = await fetch(
+              `${active.serverEndpoint}${pathOrUrl}${separator}workspaceId=${encodeURIComponent(wsId)}`,
+              {
+                method: 'PUT',
+                headers: {
+                  ...ctx.authHeaders(active),
+                  'x-tidydesk-sha256': sha256
+                },
+                body: bodyBytes.buffer.slice(
+                  bodyBytes.byteOffset,
+                  bodyBytes.byteOffset + bodyBytes.byteLength
+                ) as ArrayBuffer
+              }
+            );
+            if (!up.ok) handleUnauthorizedResponse(up, `上传媒体文件失败 (${up.status})`);
+          };
+          await uploadPart(presigned.thumbUploadPath, dims.thumbBytes);
+          await uploadPart(presigned.originalUploadPath, rawBytes);
+        }
+
+        const orientation =
+          dims.height > dims.width ? 'portrait' : dims.width > dims.height ? 'landscape' : 'square';
+        att = {
+          id: createUuid(),
+          kind: 'image',
+          originalName: payload.fileName,
+          fileName: presigned.originalKey,
+          thumbFileName: presigned.thumbKey,
+          width: dims.width,
+          height: dims.height,
+          aspectRatio: Number((dims.width / dims.height).toFixed(4)),
+          orientation,
+          focalPoint: orientation === 'portrait' ? { x: 0.5, y: 0.36 } : { x: 0.5, y: 0.5 },
+          previewMode: 'cover',
+          sha256,
+          syncState: 'synced',
+          remoteThumbKey: presigned.thumbKey,
+          remoteOriginalKey: presigned.originalKey,
+          sizeBytes: rawBytes.length,
+          mimeType,
+          createdAt: now
+        };
+      }
 
       const cloned: TodoCard = structuredClone(existing);
       if (payload.subtaskId) {
@@ -701,11 +946,39 @@ export function createWebTodosModule(
       } else {
         cloned.attachments = [...(cloned.attachments || []), att];
       }
-      if (!cloned.coverAttachmentId) cloned.coverAttachmentId = att.id;
+      if (!isFileKind && !cloned.coverAttachmentId) cloned.coverAttachmentId = att.id;
       cloned.updatedAt = now;
       return pushCardMutation(cloned, 'upsert');
     },
     pickAndAddAttachment: async () => ({ canceled: true }),
+    openOrDownloadAttachment: async (payload: OpenTodoAttachmentFileInput) => {
+      const existing = ctx.cardsById.get(payload.cardId);
+      if (!existing) throw new Error('Todo card not found');
+      const list = payload.subtaskId
+        ? (existing.subtasks || []).find(s => s.id === payload.subtaskId && !s.deletedAt)
+            ?.attachments || []
+        : existing.attachments || [];
+      const target = list.find(a => a.id === payload.attachmentId);
+      if (!target) throw new Error('Todo attachment not found');
+      const remoteKey = target.remoteOriginalKey;
+      if (!remoteKey) {
+        throw new Error('该附件尚未上传云端，暂时无法下载');
+      }
+      const blobKind =
+        target.kind === 'file' || remoteKey.startsWith('file_') ? 'file' : 'original';
+      const downloadUrl = await resolveAuthorizedBlobUrl(blobKind, remoteKey, target.originalName);
+      if (!downloadUrl) {
+        throw new Error('拉取云端附件失败，请检查网络连接或登录状态');
+      }
+      if (typeof document !== 'undefined') {
+        const anchor = document.createElement('a');
+        anchor.href = downloadUrl;
+        anchor.download = target.originalName || remoteKey;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+    },
     deleteAttachment: async (payload: DeleteTodoAttachmentInput) => {
       const existing = ctx.cardsById.get(payload.cardId);
       if (!existing) throw new Error('Todo card not found');

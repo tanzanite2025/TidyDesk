@@ -9,10 +9,18 @@ use url::form_urlencoded;
 #[serde(rename_all = "camelCase")]
 pub struct PresignMediaResponse {
     pub deduplicated: bool,
+    #[serde(default)]
     pub thumb_key: String,
+    #[serde(default)]
     pub original_key: String,
+    #[serde(default)]
     pub thumb_upload_path: String,
+    #[serde(default)]
     pub original_upload_path: String,
+    #[serde(default)]
+    pub file_key: Option<String>,
+    #[serde(default)]
+    pub file_upload_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -544,19 +552,27 @@ impl HttpSyncClient {
         }
     }
 
-    pub async fn presign_media(
+    async fn presign_media_with_options(
         &self,
         sha256: &str,
         mime_type: &str,
+        file_name: Option<&str>,
+        kind: Option<&str>,
     ) -> Result<PresignMediaResponse, String> {
         let url = self.resolve_workspace_url("/api/v1/media/presign");
+        let mut body = serde_json::Map::new();
+        body.insert("sha256".to_string(), json!(sha256));
+        body.insert("mimeType".to_string(), json!(mime_type));
+        body.insert("workspaceId".to_string(), json!(self.workspace_id));
+        if let Some(file_name) = file_name {
+            body.insert("fileName".to_string(), json!(file_name));
+        }
+        if let Some(kind) = kind {
+            body.insert("kind".to_string(), json!(kind));
+        }
         let resp = self
             .apply_auth(self.client.post(&url))
-            .json(&json!({
-                "sha256": sha256,
-                "mimeType": mime_type,
-                "workspaceId": self.workspace_id,
-            }))
+            .json(&Value::Object(body))
             .send()
             .await
             .map_err(|err| format!("媒体秒传预检请求失败: {err}"))?;
@@ -568,6 +584,25 @@ impl HttpSyncClient {
         resp.json::<PresignMediaResponse>()
             .await
             .map_err(|err| format!("解析媒体预检响应失败: {err}"))
+    }
+
+    pub async fn presign_media(
+        &self,
+        sha256: &str,
+        mime_type: &str,
+    ) -> Result<PresignMediaResponse, String> {
+        self.presign_media_with_options(sha256, mime_type, None, None)
+            .await
+    }
+
+    pub async fn presign_file_media(
+        &self,
+        sha256: &str,
+        mime_type: &str,
+        file_name: &str,
+    ) -> Result<PresignMediaResponse, String> {
+        self.presign_media_with_options(sha256, mime_type, Some(file_name), Some("file"))
+            .await
     }
 
     pub async fn upload_blob(

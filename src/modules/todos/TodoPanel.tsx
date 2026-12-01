@@ -1,17 +1,33 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2, Plus, RefreshCw, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Archive, Loader2, Plus, RefreshCw, X } from 'lucide-react';
 import { TodoProvider, useTodos } from '../../context/TodoContext';
 import { nativeClient } from '../../native/native-client';
 import type { TodoColumn } from '../../types/todo';
 import { clearCommentDraftCache } from './TodoCommentsSection';
+import { TodoArchiveDrawer } from './TodoArchiveDrawer';
 import { TodoCardModal } from './TodoCardModal';
 import { TodoCardTile } from './TodoCardTile';
+import { TodoFilterBar } from './TodoFilterBar';
 import { TodoCommentNotificationBanner, TodoUnreadBell } from './TodoUnreadBell';
+import { TodoWorkspaceSwitchPill } from './TodoWorkspaceSwitchPill';
+import {
+  collectBoardTags,
+  EMPTY_TODO_FILTER,
+  filterTodoCards,
+  hasActiveTodoFilter,
+  type TodoFilterCriteria
+} from './tagsAndFilter';
+import {
+  resolveDropBeforeId,
+  resolveQuickAdvanceTarget,
+  type DropPlacement
+} from './ordering';
 
 const TodoPanelInner: React.FC = () => {
   const {
     board,
     cards,
+    archivedCards,
     cardsByColumn,
     counts,
     unreadSummary,
@@ -20,6 +36,10 @@ const TodoPanelInner: React.FC = () => {
     error,
     refreshTodos,
     createCard,
+    deleteCard,
+    setCardArchived,
+    archiveDoneCards,
+    listArchivedCards,
     moveCard,
     markCardCommentsRead,
     markAllCommentsRead,
@@ -34,8 +54,49 @@ const TodoPanelInner: React.FC = () => {
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [createModalColumnId, setCreateModalColumnId] = useState<string | null>(null);
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    columnId: string;
+    cardId: string | null;
+    placement: DropPlacement;
+  } | null>(null);
   const [boardNotice, setBoardNotice] = useState<string | null>(null);
   const [pendingFocusCardId, setPendingFocusCardId] = useState<string | null>(null);
+  const [filterCriteria, setFilterCriteria] = useState<TodoFilterCriteria>(EMPTY_TODO_FILTER);
+  const [activeUserId, setActiveUserId] = useState<string | null>(null);
+  const [showArchiveDrawer, setShowArchiveDrawer] = useState(false);
+  const [isArchivingDone, setIsArchivingDone] = useState(false);
+  const prepareUpdateFlushRef = useRef<(() => Promise<void>) | null>(null);
+
+  const availableTags = useMemo(() => collectBoardTags(cards), [cards]);
+
+  const filteredCardsByColumn = useMemo(() => {
+    if (!board) return {} as Record<string, typeof cards>;
+    const filterActive = hasActiveTodoFilter(filterCriteria);
+    const next: Record<string, typeof cards> = {};
+    for (const column of board.columns) {
+      const columnCards = cardsByColumn[column.id] || [];
+      next[column.id] = filterActive
+        ? filterTodoCards(columnCards, filterCriteria, activeUserId)
+        : columnCards;
+    }
+    return next;
+  }, [activeUserId, board, cardsByColumn, filterCriteria]);
+
+  const totalBoardCardsCount = useMemo(
+    () =>
+      board
+        ? board.columns.reduce((sum, col) => sum + (cardsByColumn[col.id] || []).length, 0)
+        : 0,
+    [board, cardsByColumn]
+  );
+
+  const matchedBoardCardsCount = useMemo(
+    () =>
+      board
+        ? board.columns.reduce((sum, col) => sum + (filteredCardsByColumn[col.id] || []).length, 0)
+        : 0,
+    [board, filteredCardsByColumn]
+  );
 
   const openCardSafely = useCallback(
     (cardId: string) => {
@@ -63,7 +124,14 @@ const TodoPanelInner: React.FC = () => {
 
   useEffect(() => {
     if (!nativeClient.isAvailable()) return undefined;
-    const unsubSession = nativeClient.accounts.onSessionChanged(() => {
+    void nativeClient.accounts
+      .getSession()
+      .then(snap => {
+        setActiveUserId(snap.authMode === 'account' ? snap.activeUserId : null);
+      })
+      .catch(() => undefined);
+    const unsubSession = nativeClient.accounts.onSessionChanged(snap => {
+      setActiveUserId(snap.authMode === 'account' ? snap.activeUserId : null);
       clearCommentDraftCache();
       setSelectedCardId(null);
       setCreateModalColumnId(null);
@@ -73,6 +141,14 @@ const TodoPanelInner: React.FC = () => {
       void consumePendingFocusCard();
       setPendingFocusCardId(cardId);
     });
+    const unsubPrepareUpdate = nativeClient.updates.onPrepareForUpdate?.(payload => {
+      const flushTask = prepareUpdateFlushRef.current ? prepareUpdateFlushRef.current() : Promise.resolve();
+      void flushTask.finally(() => {
+        if (payload?.requestId) {
+          void nativeClient.updates.ackPrepareForUpdate?.(payload.requestId);
+        }
+      });
+    });
     void consumePendingFocusCard().then(pendingCardId => {
       if (pendingCardId) {
         setPendingFocusCardId(pendingCardId);
@@ -81,6 +157,7 @@ const TodoPanelInner: React.FC = () => {
     return () => {
       unsubSession?.();
       unsubFocus();
+      unsubPrepareUpdate?.();
     };
   }, [consumePendingFocusCard, onFocusCardRequested]);
 
@@ -107,14 +184,69 @@ const TodoPanelInner: React.FC = () => {
     }
   };
 
-  const dropOnColumn = (event: React.DragEvent, column: TodoColumn) => {
-    event.preventDefault();
-    const cardId = event.dataTransfer.getData('text/plain') || draggingCardId;
+  const clearDragState = () => {
     setDraggingCardId(null);
+    setDropTarget(null);
+  };
+
+  const commitReorderOrMove = (
+    event: React.DragEvent,
+    column: TodoColumn,
+    targetCardId: string | null = null,
+    placement: DropPlacement = 'before'
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const cardId = event.dataTransfer.getData('text/plain') || draggingCardId;
+    clearDragState();
     if (!cardId) return;
     const sourceCard = cards.find(card => card.id === cardId);
-    if (sourceCard?.columnId === column.id) return;
-    void moveCard({ id: cardId, columnId: column.id });
+    const columnCards = cardsByColumn[column.id] || [];
+    const resolution = resolveDropBeforeId({
+      columnCards,
+      draggedCardId: cardId,
+      draggedFromColumnId: sourceCard?.columnId,
+      targetColumnId: column.id,
+      targetCardId,
+      placement
+    });
+    if (!resolution.shouldMove) return;
+    void moveCard({ id: cardId, columnId: column.id, beforeId: resolution.beforeId });
+  };
+
+  const handleCardDragOver = (
+    event: React.DragEvent<HTMLDivElement>,
+    columnId: string,
+    targetCardId: string
+  ) => {
+    if (event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (draggingCardId === targetCardId) {
+      if (dropTarget?.cardId === targetCardId) setDropTarget(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const placement: DropPlacement =
+      event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    if (
+      dropTarget?.columnId !== columnId ||
+      dropTarget?.cardId !== targetCardId ||
+      dropTarget?.placement !== placement
+    ) {
+      setDropTarget({ columnId, cardId: targetCardId, placement });
+    }
+  };
+
+  const handleQuickAdvance = (cardId: string, currentColumnId: string) => {
+    const advance = resolveQuickAdvanceTarget(currentColumnId);
+    if (!advance) return;
+    const targetHeadId = (cardsByColumn[advance.targetColumnId] || [])[0]?.id;
+    void moveCard({
+      id: cardId,
+      columnId: advance.targetColumnId,
+      beforeId: targetHeadId
+    });
   };
 
   const preventExternalFileNavigation = (event: React.DragEvent) => {
@@ -149,18 +281,21 @@ const TodoPanelInner: React.FC = () => {
     <div
       onDragOver={preventExternalFileNavigation}
       onDrop={preventExternalFileNavigation}
-      className="relative flex h-screen w-full flex-col overflow-hidden bg-[#f4f6fb] text-slate-800"
+      className="relative flex h-screen w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6fb] text-slate-800 shadow-2xl"
     >
       {/* Top Window Header */}
       <div
         className="flex items-center justify-between border-b border-slate-200/90 bg-white px-5 py-3.5"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
-        <div className="min-w-0">
-          <div className="truncate text-[14px] font-black tracking-tight text-slate-900">{board?.title || '待办'}</div>
-          <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-            {counts.open} open / {counts.done} done
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="min-w-0">
+            <div className="truncate text-[14px] font-black tracking-tight text-slate-900">{board?.title || '待办'}</div>
+            <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+              {counts.open} open / {counts.done} done
+            </div>
           </div>
+          <TodoWorkspaceSwitchPill />
         </div>
         <div
           className="flex items-center gap-1"
@@ -171,6 +306,19 @@ const TodoPanelInner: React.FC = () => {
             onOpenCard={openCardSafely}
             onMarkAllRead={() => void markAllCommentsRead()}
           />
+          <button
+            type="button"
+            onClick={() => setShowArchiveDrawer(true)}
+            title={`查看已归档待办 (${archivedCards.length})`}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+          >
+            <Archive size={13} />
+            {archivedCards.length > 0 && (
+              <span className="rounded-full bg-slate-200/80 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-700">
+                {archivedCards.length}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={refreshTodos}
@@ -225,6 +373,16 @@ const TodoPanelInner: React.FC = () => {
         </form>
       </div>
 
+      <TodoFilterBar
+        criteria={filterCriteria}
+        availableTags={availableTags}
+        totalCount={totalBoardCardsCount}
+        matchedCount={matchedBoardCardsCount}
+        unreadTotal={unreadSummary.unreadTotal}
+        currentUserId={activeUserId}
+        onChange={setFilterCriteria}
+      />
+
       <TodoCommentNotificationBanner
         notification={latestCommentNotification}
         onOpenCard={openCardSafely}
@@ -257,14 +415,26 @@ const TodoPanelInner: React.FC = () => {
         ) : (
           <div className="mx-auto grid min-h-full w-full max-w-[1680px] grid-cols-3 gap-3.5">
             {board.columns.map(column => {
-              const columnCards = cardsByColumn[column.id] || [];
+              const columnCards = filteredCardsByColumn[column.id] || [];
+              const rawColumnCount = (cardsByColumn[column.id] || []).length;
               const accent = columnAccent(column.id);
+              const isFiltered = hasActiveTodoFilter(filterCriteria);
+              const isColumnTailDrop =
+                dropTarget?.columnId === column.id && dropTarget.cardId === null;
               return (
                 <section
                   key={column.id}
-                  onDragOver={event => event.preventDefault()}
-                  onDrop={event => dropOnColumn(event, column)}
-                  className={`flex min-w-0 flex-col rounded-xl border ${accent.border} bg-white/80 shadow-sm`}
+                  onDragOver={event => {
+                    if (event.dataTransfer?.types.includes('Files')) return;
+                    event.preventDefault();
+                    if (!isColumnTailDrop) {
+                      setDropTarget({ columnId: column.id, cardId: null, placement: 'after' });
+                    }
+                  }}
+                  onDrop={event => commitReorderOrMove(event, column, null, 'after')}
+                  className={`flex min-w-0 flex-col rounded-xl border transition-colors ${accent.border} ${
+                    isColumnTailDrop ? 'bg-sky-50/40 ring-2 ring-sky-300/70' : 'bg-white/80'
+                  } shadow-sm`}
                 >
                   <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
                     <div className="flex min-w-0 items-center gap-2">
@@ -273,8 +443,37 @@ const TodoPanelInner: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${accent.count}`}>
-                        {columnCards.length}
+                        {isFiltered && columnCards.length !== rawColumnCount
+                          ? `${columnCards.length}/${rawColumnCount}`
+                          : columnCards.length}
                       </span>
+                      {column.id === 'done' && rawColumnCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={isArchivingDone}
+                          onClick={() => {
+                            if (
+                              !confirm(
+                                `确认将「已完成」列中的 ${rawColumnCount} 项任务全部归档？\n归档后可在顶部归档图标随时查看或恢复。`
+                              )
+                            ) {
+                              return;
+                            }
+                            setIsArchivingDone(true);
+                            void archiveDoneCards()
+                              .then(archivedCount => {
+                                if (archivedCount > 0) {
+                                  setBoardNotice(`已归档 ${archivedCount} 项已完成待办。`);
+                                }
+                              })
+                              .finally(() => setIsArchivingDone(false));
+                          }}
+                          className="rounded p-0.5 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-45"
+                          title={`归档全部已完成待办 (${rawColumnCount})`}
+                        >
+                          <Archive size={13} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -289,22 +488,49 @@ const TodoPanelInner: React.FC = () => {
                     </div>
                   </div>
                   <div className="flex-1 space-y-2.5 p-2.5">
-                    {columnCards.map(card => (
-                      <TodoCardTile
-                        key={card.id}
-                        card={card}
-                        isSelected={card.id === selectedCardId}
-                        onSelect={() => {
-                          setCreateModalColumnId(null);
-                          setSelectedCardId(card.id);
-                        }}
-                        onDragStart={event => {
-                          event.dataTransfer.setData('text/plain', card.id);
-                          event.dataTransfer.effectAllowed = 'move';
-                          setDraggingCardId(card.id);
-                        }}
-                      />
-                    ))}
+                    {columnCards.length === 0 && isFiltered && rawColumnCount > 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-6 text-center text-[11px] text-slate-400">
+                        无匹配卡片
+                      </div>
+                    ) : (
+                      columnCards.map(card => {
+                        const cardDropIndicator =
+                          dropTarget?.columnId === column.id && dropTarget.cardId === card.id
+                            ? dropTarget.placement
+                            : null;
+                        return (
+                          <TodoCardTile
+                            key={card.id}
+                            card={card}
+                            isSelected={card.id === selectedCardId}
+                            dropIndicator={cardDropIndicator}
+                            onSelect={() => {
+                              setCreateModalColumnId(null);
+                              setSelectedCardId(card.id);
+                            }}
+                            onDragStart={event => {
+                              event.dataTransfer.setData('text/plain', card.id);
+                              event.dataTransfer.effectAllowed = 'move';
+                              setDraggingCardId(card.id);
+                            }}
+                            onDragOverCard={event => handleCardDragOver(event, column.id, card.id)}
+                            onDropOnCard={event =>
+                              commitReorderOrMove(
+                                event,
+                                column,
+                                card.id,
+                                dropTarget?.columnId === column.id &&
+                                  dropTarget.cardId === card.id
+                                  ? dropTarget.placement
+                                  : 'before'
+                              )
+                            }
+                            onDragEnd={clearDragState}
+                            onQuickAdvance={() => handleQuickAdvance(card.id, card.columnId)}
+                          />
+                        );
+                      })
+                    )}
                   </div>
                 </section>
               );
@@ -319,6 +545,9 @@ const TodoPanelInner: React.FC = () => {
           mode={selectedCardSummary ? 'detail' : 'create'}
           defaultColumnId={createModalColumnId || 'todo'}
           selectedCardSummary={selectedCardSummary}
+          onRegisterPrepareFlush={fn => {
+            prepareUpdateFlushRef.current = fn;
+          }}
           onSwitchToDetail={cardId => {
             setCreateModalColumnId(null);
             setSelectedCardId(cardId);
@@ -327,6 +556,24 @@ const TodoPanelInner: React.FC = () => {
             setCreateModalColumnId(null);
             setSelectedCardId(null);
           }}
+        />
+      )}
+
+      {showArchiveDrawer && (
+        <TodoArchiveDrawer
+          archivedCards={archivedCards}
+          columns={board?.columns || []}
+          onQueryPage={listArchivedCards}
+          onRestore={async cardId => {
+            const ok = await setCardArchived(cardId, false);
+            if (ok) {
+              setBoardNotice('已恢复待办到原看板列。');
+            }
+          }}
+          onDelete={async cardId => {
+            await deleteCard(cardId);
+          }}
+          onClose={() => setShowArchiveDrawer(false)}
         />
       )}
     </div>

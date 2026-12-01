@@ -112,12 +112,31 @@ export function createTauriNativeClient(): NativeClient {
       getCounts: () => invoke<TodoCounts>('todos_get_counts'),
       createCard: (payload: CreateTodoCardInput) => invoke<TodoState>('todos_create_card', { payload }),
       updateCard: (payload: UpdateTodoCardInput) => invoke<TodoState>('todos_update_card', { payload }),
+      archiveDoneCards: () => invoke('todos_archive_done_cards'),
+      listArchivedCards: params =>
+        invoke('todos_list_archived_cards', {
+          query: params?.query ?? null,
+          offset: params?.offset ?? 0,
+          limit: params?.limit ?? 30
+        }),
+      getCardDraft: (targetKey: string) => invoke<unknown | null>('todos_get_card_draft', { targetKey }),
+      upsertCardDraft: (targetKey: string, payload: unknown) =>
+        invoke<void>('todos_upsert_card_draft', { targetKey, payload }),
+      deleteCardDraft: (targetKey: string) => invoke<void>('todos_delete_card_draft', { targetKey }),
       deleteCard: (cardId: string) => invoke<TodoState>('todos_delete_card', { cardId }),
       moveCard: (payload: MoveTodoCardInput) => invoke<TodoState>('todos_move_card', { payload }),
       getCardDetail: (cardId: string) => invoke('todos_get_card_detail', { cardId }),
       addAttachmentBytes: payload => invoke<TodoState>('todos_add_attachment_bytes', { payload }),
       pickAndAddAttachment: (cardId: string, subtaskId?: string | null) =>
         invoke('todos_pick_and_add_attachment', { cardId, subtaskId: subtaskId ?? null }),
+      pickAndAddFileAttachment: (cardId: string, subtaskId?: string | null) =>
+        invoke('todos_pick_and_add_file_attachment', { cardId, subtaskId: subtaskId ?? null }),
+      openOrDownloadAttachment: payload =>
+        invoke<void>('todos_open_attachment_file', {
+          cardId: payload.cardId,
+          attachmentId: payload.attachmentId,
+          subtaskId: payload.subtaskId ?? null
+        }),
       deleteAttachment: payload => invoke<TodoState>('todos_delete_attachment', { payload }),
       setCardCover: payload => invoke<TodoState>('todos_set_card_cover', { payload }),
       updateAttachmentMeta: payload => invoke<TodoState>('todos_update_attachment_meta', { payload }),

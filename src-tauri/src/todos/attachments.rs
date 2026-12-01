@@ -9,7 +9,59 @@ use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 pub const MAX_TODO_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+pub const MAX_TODO_FILE_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 pub const THUMB_MAX_EDGE_PX: u32 = 480;
+
+pub const ALLOWED_TODO_FILE_EXT_MIME: &[(&str, &str)] = &[
+    ("pdf", "application/pdf"),
+    ("doc", "application/msword"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    ("xls", "application/vnd.ms-excel"),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    ("ppt", "application/vnd.ms-powerpoint"),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ("txt", "text/plain"),
+    ("md", "text/markdown"),
+    ("markdown", "text/markdown"),
+    ("csv", "text/csv"),
+    ("json", "application/json"),
+    ("log", "text/plain"),
+    ("yaml", "text/yaml"),
+    ("yml", "text/yaml"),
+    ("zip", "application/zip"),
+    ("7z", "application/x-7z-compressed"),
+];
+
+pub(crate) fn validate_and_resolve_file_extension(
+    file_name: &str,
+) -> Result<(&'static str, &'static str), String> {
+    let ext = Path::new(file_name.trim())
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext.is_empty() {
+        return Err("文件缺少扩展名，无法识别安全类型".to_string());
+    }
+    ALLOWED_TODO_FILE_EXT_MIME
+        .iter()
+        .find(|(allowed_ext, _)| *allowed_ext == ext.as_str())
+        .copied()
+        .ok_or_else(|| {
+            format!(
+                "不支持的文件格式 (.{ext})：仅支持 PDF、Word/Excel/PPT、文本/Markdown/CSV/JSON/YAML 与 ZIP/7Z"
+            )
+        })
+}
 
 pub fn todo_attachments_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::accounts::account_todos_root(app)?.join("attachments"))
@@ -358,12 +410,71 @@ fn save_image_attachment_to_dir(
     }))
 }
 
+/// Validate allowed office/document/archive file payload, write atomically to card dir, and return attachment metadata.
+pub(super) fn save_file_attachment(
+    app: &AppHandle,
+    card_id: &str,
+    original_name: &str,
+    bytes: &[u8],
+) -> Result<Value, String> {
+    let dir = card_attachments_dir(app, card_id)?;
+    save_file_attachment_to_dir(&dir, original_name, bytes)
+}
+
+fn save_file_attachment_to_dir(
+    dir: &Path,
+    original_name: &str,
+    bytes: &[u8],
+) -> Result<Value, String> {
+    if bytes.is_empty() {
+        return Err("文件内容为空，无法作为附件上传".to_string());
+    }
+    if bytes.len() > MAX_TODO_FILE_ATTACHMENT_BYTES {
+        return Err(format!(
+            "文件超过大小限制（上限 {} MB）",
+            MAX_TODO_FILE_ATTACHMENT_BYTES / (1024 * 1024)
+        ));
+    }
+    let (ext, mime_type) = validate_and_resolve_file_extension(original_name)?;
+    let sha256 = compute_sha256_hex(bytes)?;
+    fs::create_dir_all(dir)
+        .map_err(|err| format!("failed to create todo attachment directory: {err}"))?;
+
+    let attachment_id = create_todo_id("att");
+    let file_name = format!("{attachment_id}.{ext}");
+    let target_path = dir.join(&file_name);
+    fs::write(&target_path, bytes)
+        .map_err(|err| format!("failed to write todo file attachment: {err}"))?;
+
+    let safe_name = safe_todo_title(original_name, &file_name);
+    Ok(json!({
+        "id": attachment_id,
+        "kind": "file",
+        "originalName": safe_name,
+        "fileName": file_name,
+        "width": 0,
+        "height": 0,
+        "sha256": sha256,
+        "syncState": "local",
+        "sizeBytes": bytes.len(),
+        "mimeType": mime_type,
+        "createdAt": crate::timestamp_string(),
+    }))
+}
+
 pub(super) fn attachment_asset_url(card_id: &str, file_name: &str) -> String {
     crate::asset_protocol::asset_url(&format!("todos/{card_id}/{file_name}"))
 }
 
 pub(super) fn enrich_attachment_view(card_id: &str, attachment: &Value) -> Value {
     let mut view = attachment.clone();
+    if view["syncState"].as_str().is_none() {
+        view["syncState"] = json!("local");
+    }
+    if view["kind"].as_str() == Some("file") {
+        return view;
+    }
+
     if let Some(file_name) = attachment["fileName"].as_str() {
         view["assetUrl"] = json!(attachment_asset_url(card_id, file_name));
     }
@@ -394,9 +505,6 @@ pub(super) fn enrich_attachment_view(card_id: &str, attachment: &Value) -> Value
         .is_none()
     {
         view["previewMode"] = json!("cover");
-    }
-    if view["syncState"].as_str().is_none() {
-        view["syncState"] = json!("local");
     }
     view
 }
@@ -557,5 +665,27 @@ mod tests {
         let too_big = vec![0u8; MAX_TODO_ATTACHMENT_BYTES + 1];
         let size_err = validate_and_encode_image_pair(&too_big).err().unwrap();
         assert!(size_err.contains("图片超过大小限制"));
+    }
+
+    #[test]
+    fn save_file_attachment_stores_allowed_document_and_rejects_unsafe_types() {
+        let dir = temp_test_dir("doc-files");
+        let saved =
+            save_file_attachment_to_dir(&dir, "季度汇报.pdf", b"%PDF-1.7 mock body").unwrap();
+        assert_eq!(saved["kind"], json!("file"));
+        assert_eq!(saved["mimeType"], json!("application/pdf"));
+        assert_eq!(saved["originalName"], json!("季度汇报.pdf"));
+        let file_name = saved["fileName"].as_str().unwrap();
+        assert!(file_name.ends_with(".pdf"));
+        assert!(dir.join(file_name).is_file());
+
+        let unsafe_err =
+            save_file_attachment_to_dir(&dir, "payload.html", b"<script>alert(1)</script>")
+                .unwrap_err();
+        assert!(unsafe_err.contains("不支持的文件格式"));
+        let exe_err = save_file_attachment_to_dir(&dir, "run.exe", b"MZ").unwrap_err();
+        assert!(exe_err.contains("不支持的文件格式"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

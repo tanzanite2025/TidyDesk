@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react';
 import type {
+  TodoAttachment,
   TodoAttachmentFocalPoint,
   TodoAttachmentPreviewMode,
   TodoSubtask
@@ -27,6 +28,8 @@ export interface SubtaskMediaHandlers {
   onOpenCamera: (subtaskId: string) => void;
   onStartSnip: (subtaskId: string) => void;
   onPickImage: (subtaskId: string) => void;
+  onPickFile?: (subtaskId: string) => void;
+  onOpenOrDownloadFile?: (subtaskId: string, attachment: TodoAttachment) => void | Promise<void>;
   onUploadFiles: (subtaskId: string, files: FileList | File[]) => void | Promise<void>;
   onSetCover: (attachmentId: string | null) => void;
   onUpdateMeta: (
@@ -376,6 +379,16 @@ export const TodoSubtasksSection: React.FC<TodoSubtasksSectionProps> = ({
                       onOpenCamera={() => mediaHandlers.onOpenCamera(item.id)}
                       onStartSnip={() => mediaHandlers.onStartSnip(item.id)}
                       onPickImage={() => mediaHandlers.onPickImage(item.id)}
+                      onPickFile={
+                        mediaHandlers.onPickFile
+                          ? () => mediaHandlers.onPickFile?.(item.id)
+                          : undefined
+                      }
+                      onOpenOrDownloadFile={
+                        mediaHandlers.onOpenOrDownloadFile
+                          ? att => mediaHandlers.onOpenOrDownloadFile?.(item.id, att)
+                          : undefined
+                      }
                       onUploadFiles={files => mediaHandlers.onUploadFiles(item.id, files)}
                       onSetCover={mediaHandlers.onSetCover}
                       onUpdateMeta={(attachmentId, patch) =>

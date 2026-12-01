@@ -2,11 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Crop,
-  Film,
+  Download,
+  ExternalLink,
+  FilePlus2,
+  FileText,
   Image as ImageIcon,
   ImagePlus,
   Loader2,
   Maximize2,
+  Paperclip,
   Scissors,
   Smartphone,
   Star,
@@ -20,13 +24,16 @@ import type {
   TodoAttachmentPreviewMode
 } from '../../types/todo';
 import {
+  TODO_DOCUMENT_FILE_ACCEPT,
   attachmentImageStyle,
+  formatBytes,
   formatOrientationLabel,
+  getFileExtensionBadgeMeta,
   isAttachmentContainMode
 } from './mediaUtils';
 import { TodoLightboxModal } from './TodoLightboxModal';
 
-type MediaTab = 'image' | 'video';
+type MediaTab = 'image' | 'file';
 
 interface TodoAttachmentsSectionProps {
   attachments: TodoAttachment[];
@@ -38,6 +45,8 @@ interface TodoAttachmentsSectionProps {
   onOpenCamera: () => void;
   onStartSnip: () => void;
   onPickImage: () => void;
+  onPickFile?: () => void;
+  onOpenOrDownloadFile?: (attachment: TodoAttachment) => void | Promise<void>;
   onUploadFiles: (files: FileList | File[]) => void | Promise<void>;
   onSetCover: (attachmentId: string | null) => void;
   onUpdateMeta: (
@@ -48,8 +57,8 @@ interface TodoAttachmentsSectionProps {
 }
 
 /**
- * Layered media attachments workspace: category tabs (image/video placeholder), upload dropzone,
- * 4:3 thumbnail gallery with orientation badges & non-destructive framing toggles, and original lightbox.
+ * Layered media & document attachments workspace: tabs for images and office/archive files,
+ * upload dropzone, thumbnail gallery with framing controls, file list with download/open, and lightbox.
  */
 export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
   attachments,
@@ -61,6 +70,8 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
   onOpenCamera,
   onStartSnip,
   onPickImage,
+  onPickFile,
+  onOpenOrDownloadFile,
   onUploadFiles,
   onSetCover,
   onUpdateMeta,
@@ -70,7 +81,9 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [brokenSrcs, setBrokenSrcs] = useState<Record<string, true>>({});
+  const [openingAttachmentId, setOpeningAttachmentId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const documentInputRef = useRef<HTMLInputElement | null>(null);
   const mobileCameraInputRef = useRef<HTMLInputElement | null>(null);
   const capabilities = getNativeCapabilities();
 
@@ -78,8 +91,8 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
     setBrokenSrcs({});
   }, [attachments]);
 
-  const imageAttachments = attachments.filter(item => item.kind !== 'video');
-  const videoAttachments = attachments.filter(item => item.kind === 'video');
+  const imageAttachments = attachments.filter(item => item.kind !== 'file' && item.kind !== 'video');
+  const fileAttachments = attachments.filter(item => item.kind === 'file');
 
   const markSrcBroken = (src: string) => {
     setBrokenSrcs(prev => (prev[src] ? prev : { ...prev, [src]: true }));
@@ -95,6 +108,16 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
     }
   };
 
+  const handleOpenFile = async (att: TodoAttachment) => {
+    if (!onOpenOrDownloadFile || openingAttachmentId === att.id) return;
+    setOpeningAttachmentId(att.id);
+    try {
+      await onOpenOrDownloadFile(att);
+    } finally {
+      setOpeningAttachmentId(prev => (prev === att.id ? null : prev));
+    }
+  };
+
   return (
     <section
       onMouseDown={() => onActivateTarget?.()}
@@ -106,9 +129,9 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <ImageIcon size={compact ? 13 : 14} className="text-amber-500" />
+          <Paperclip size={compact ? 13 : 14} className="text-amber-500" />
           <span className={`${compact ? 'text-[11px]' : 'text-[12px]'} font-bold text-slate-800`}>
-            {title || (compact ? '子任务多媒体附件' : '多媒体附件专区')}
+            {title || (compact ? '子任务多媒体与文档' : '附件专区（图片 / 文档）')}
           </span>
         </div>
         <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
@@ -126,15 +149,15 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('video')}
+            onClick={() => setActiveTab('file')}
             className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
-              activeTab === 'video'
-                ? 'bg-white text-sky-700 shadow-xs'
+              activeTab === 'file'
+                ? 'bg-white text-indigo-700 shadow-xs'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Film size={12} />
-            视频 ({videoAttachments.length})
+            <FileText size={12} />
+            文件 ({fileAttachments.length})
           </button>
         </div>
       </div>
@@ -395,16 +418,153 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
           )}
         </div>
       ) : (
-        <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
-          <div className="mx-auto grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500">
-            <Film size={16} />
+        <div className="mt-3 space-y-3">
+          <div
+            onDragOver={event => {
+              event.preventDefault();
+              if (!isDragOver) setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={handleDrop}
+            className={`space-y-2.5 rounded-xl border border-dashed px-3.5 py-3 transition-colors ${
+              isDragOver
+                ? 'border-indigo-400 bg-indigo-50'
+                : 'border-slate-300 bg-slate-50/70'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600">
+                {isUploading ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <FilePlus2 size={15} />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-slate-800">
+                  办公文档与压缩包附件（原文件加密同步，上限 25 MB）
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  支持拖拽或批量选择 PDF、Word、Excel、PPT、TXT/MD/CSV/JSON/YAML 与 ZIP/7Z
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                ref={documentInputRef}
+                type="file"
+                accept={TODO_DOCUMENT_FILE_ACCEPT}
+                multiple
+                className="hidden"
+                onChange={event => {
+                  if (event.target.files && event.target.files.length > 0) {
+                    void onUploadFiles(event.target.files);
+                    event.target.value = '';
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={isUploading}
+                onClick={() => {
+                  if (capabilities.canUseNativeFileDialog && onPickFile) {
+                    onPickFile();
+                  } else {
+                    documentInputRef.current?.click();
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                title="选择文档或压缩包加入任务"
+              >
+                <FilePlus2 size={12} className="text-indigo-600" />
+                选择文档 / 压缩包
+              </button>
+            </div>
           </div>
-          <div className="mt-2 text-[12px] font-semibold text-slate-800">
-            视频附件与播放区（架构已预留扩展）
-          </div>
-          <div className="mt-1 text-[11px] leading-5 text-slate-500">
-            前后端媒体类型与卡片双格角标已就绪；后续阶段将在 `tauri.conf.json` 放行 `media-src` 后接入 MP4/WebM 上传、短视频录制与预览。
-          </div>
+
+          {fileAttachments.length > 0 ? (
+            <div className="space-y-1.5">
+              {fileAttachments.map(att => {
+                const badge = getFileExtensionBadgeMeta(att.originalName || att.fileName || '');
+                const isOpening = openingAttachmentId === att.id;
+                return (
+                  <div
+                    key={att.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-slate-300"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span
+                        className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold ${badge.badgeClass}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11px] font-semibold text-slate-800">
+                          {att.originalName}
+                        </div>
+                        <div className="flex items-center gap-2 font-mono text-[9px] text-slate-400">
+                          <span>{formatBytes(att.sizeBytes)}</span>
+                          {att.syncState && att.syncState !== 'local' && (
+                            <span
+                              className={
+                                att.syncState === 'synced'
+                                  ? 'font-semibold text-emerald-600'
+                                  : 'font-semibold text-amber-600'
+                              }
+                            >
+                              {att.syncState === 'synced' ? '已同步' : '待传'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {onOpenOrDownloadFile && (
+                        <button
+                          type="button"
+                          disabled={isOpening}
+                          onClick={() => void handleOpenFile(att)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 disabled:opacity-50"
+                          title={
+                            capabilities.canUseNativeFileDialog
+                              ? '按需拉取并用系统默认程序打开'
+                              : '下载该文件附件'
+                          }
+                        >
+                          {isOpening ? (
+                            <Loader2 size={10} className="animate-spin" />
+                          ) : capabilities.canUseNativeFileDialog ? (
+                            <ExternalLink size={10} />
+                          ) : (
+                            <Download size={10} />
+                          )}
+                          <span>{capabilities.canUseNativeFileDialog ? '打开' : '下载'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm(`删除文件附件 "${att.originalName}"？`)) {
+                            onDeleteAttachment(att.id);
+                          }
+                        }}
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        title="删除文件附件"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-center text-[11px] text-slate-400">
+              暂未添加文档附件，点击上方按钮或直接拖拽文件至此即可上传同步
+            </div>
+          )}
         </div>
       )}
 

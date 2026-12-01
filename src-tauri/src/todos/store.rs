@@ -1,7 +1,7 @@
 use super::attachments::{card_attachments_dir, enrich_attachment_view, todo_attachments_root};
 use super::model::{
     create_default_todo_index, is_card_deleted, is_subtask_deleted, normalize_stored_priority,
-    normalize_todo_index, summarize_card_text, todo_board_id,
+    normalize_stored_recurrence, normalize_todo_index, summarize_card_text, todo_board_id,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -514,6 +514,73 @@ pub(crate) fn update_todo_card_in_db(
     update_todo_card_in_conn(&mut conn, index, card, content_update)
 }
 
+fn update_todo_cards_batch_in_conn(
+    conn: &mut Connection,
+    index: &Value,
+    updated_cards: &[Value],
+) -> Result<(), String> {
+    if updated_cards.is_empty() {
+        return Ok(());
+    }
+    let active_board_id = index["activeBoardId"].as_str().unwrap_or("default-board");
+    let tx = conn
+        .transaction()
+        .map_err(|err| format!("开启批量更新待办 SQLite 事务失败: {err}"))?;
+    sync_active_board_in_tx(&tx, index)?;
+    for card in updated_cards {
+        upsert_card_row_in_tx(&tx, card, active_board_id)?;
+    }
+    tx.commit()
+        .map_err(|err| format!("提交批量更新待办事务失败: {err}"))
+}
+
+pub(crate) fn update_todo_cards_batch_in_db(
+    app: &AppHandle,
+    index: &Value,
+    updated_cards: &[Value],
+) -> Result<(), String> {
+    let mut conn = open_todos_db_and_migrate(app)?;
+    update_todo_cards_batch_in_conn(&mut conn, index, updated_cards)
+}
+
+pub(crate) fn update_todo_card_with_spawned_in_db(
+    app: &AppHandle,
+    index: &Value,
+    updated_card: &Value,
+    updated_content: Option<&str>,
+    spawned_card: &Value,
+    spawned_content: &str,
+) -> Result<(), String> {
+    let mut conn = open_todos_db_and_migrate(app)?;
+    let active_board_id = index["activeBoardId"].as_str().unwrap_or("default-board");
+    let updated_id = updated_card["id"]
+        .as_str()
+        .ok_or_else(|| "[CRITICAL] Updated card missing id".to_string())?;
+    let spawned_id = spawned_card["id"]
+        .as_str()
+        .ok_or_else(|| "[CRITICAL] Spawned recurring card missing id".to_string())?;
+    let tx = conn
+        .transaction()
+        .map_err(|err| format!("开启重复任务派生 SQLite 事务失败: {err}"))?;
+    sync_active_board_in_tx(&tx, index)?;
+    upsert_card_row_in_tx(&tx, updated_card, active_board_id)?;
+    if let Some(content) = updated_content {
+        tx.execute(
+            "UPDATE todo_cards SET content_md = ?2 WHERE id = ?1",
+            params![updated_id, content],
+        )
+        .map_err(|err| format!("更新待办正文失败 ({updated_id}): {err}"))?;
+    }
+    upsert_card_row_in_tx(&tx, spawned_card, active_board_id)?;
+    tx.execute(
+        "UPDATE todo_cards SET content_md = ?2 WHERE id = ?1",
+        params![spawned_id, spawned_content],
+    )
+    .map_err(|err| format!("写入新周期任务正文失败 ({spawned_id}): {err}"))?;
+    tx.commit()
+        .map_err(|err| format!("提交重复任务派生事务失败: {err}"))
+}
+
 pub(crate) fn delete_todo_card_in_db(
     app: &AppHandle,
     index: &Value,
@@ -566,6 +633,8 @@ pub(crate) fn clear_todos_tables_in_db(db_path: &Path) -> Result<(), String> {
         .map_err(|err| format!("清理工作区评论表失败: {err}"))?;
     tx.execute("DELETE FROM card_comment_reads", [])
         .map_err(|err| format!("清理工作区评论已读表失败: {err}"))?;
+    tx.execute("DELETE FROM todo_drafts", [])
+        .map_err(|err| format!("清理工作区待办草稿表失败: {err}"))?;
     tx.execute(
         "DELETE FROM db_meta WHERE key = ?1",
         params![TODOS_MIGRATION_META_KEY],
@@ -623,20 +692,24 @@ pub(super) fn select_preview_attachments(
     attachments: &[Value],
     cover_id: Option<&str>,
 ) -> (Vec<Value>, usize) {
+    let visual_attachments: Vec<&Value> = attachments
+        .iter()
+        .filter(|att| att["kind"].as_str() != Some("file"))
+        .collect();
     let mut selected = Vec::with_capacity(CARD_PREVIEW_ATTACHMENT_LIMIT);
     let mut cover_index = None;
 
     if let Some(cid) = cover_id.filter(|v| !v.trim().is_empty()) {
-        if let Some(pos) = attachments
+        if let Some(pos) = visual_attachments
             .iter()
             .position(|att| att["id"].as_str() == Some(cid))
         {
-            selected.push(project_preview_item(&attachments[pos]));
+            selected.push(project_preview_item(visual_attachments[pos]));
             cover_index = Some(pos);
         }
     }
 
-    for (idx, att) in attachments.iter().enumerate() {
+    for (idx, att) in visual_attachments.iter().enumerate() {
         if selected.len() >= CARD_PREVIEW_ATTACHMENT_LIMIT {
             break;
         }
@@ -699,6 +772,12 @@ fn build_card_projection_base(card: &Value, content: &str) -> (Value, Vec<Value>
         "columnId": card["columnId"],
         "title": card["title"],
         "priority": normalize_stored_priority(card["priority"].as_str()),
+        "dueDate": card.get("dueDate").cloned().unwrap_or(Value::Null),
+        "dueTime": card.get("dueTime").cloned().unwrap_or(Value::Null),
+        "recurrence": normalize_stored_recurrence(card["recurrence"].as_str()),
+        "recurrenceSpawnedCardId": card.get("recurrenceSpawnedCardId").cloned().unwrap_or(Value::Null),
+        "assigneeId": card.get("assigneeId").cloned().unwrap_or(Value::Null),
+        "assigneeName": card.get("assigneeName").cloned().unwrap_or(Value::Null),
         "summaryText": summary_text,
         "tags": card["tags"],
         "archived": card["archived"],
@@ -747,11 +826,98 @@ pub(super) fn enrich_card_detail_view(
     detail
 }
 
-fn read_all_todo_card_contents_unlocked(
+pub(super) fn read_all_todo_card_contents_unlocked(
     app: &AppHandle,
 ) -> Result<HashMap<String, String>, String> {
     let conn = open_todos_db_and_migrate(app)?;
     read_all_card_contents_from_conn(&conn)
+}
+
+fn parse_card_updated_at_ms(card: &Value) -> u128 {
+    let Some(raw) = card["updatedAt"].as_str() else {
+        return 0;
+    };
+    raw.trim().parse::<u128>().unwrap_or(0)
+}
+
+pub(crate) fn query_archived_cards_page(
+    index: &Value,
+    contents: &HashMap<String, String>,
+    metrics: &HashMap<String, super::comment_commands::CardCommentBadgeMetrics>,
+    query: Option<&str>,
+    offset: usize,
+    limit: usize,
+) -> Value {
+    let safe_limit = limit.clamp(1, 200);
+    let terms: Vec<String> = query
+        .unwrap_or("")
+        .split_whitespace()
+        .map(str::trim)
+        .filter(|term| !term.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let default_metrics = super::comment_commands::CardCommentBadgeMetrics::default();
+
+    let mut matched: Vec<(u128, String, Value)> = index["cards"]
+        .as_array()
+        .map(|cards| {
+            cards
+                .iter()
+                .filter(|card| {
+                    !is_card_deleted(card) && card["archived"].as_bool().unwrap_or(false)
+                })
+                .filter_map(|card| {
+                    let card_id = card["id"].as_str().unwrap_or_default().to_string();
+                    let content = contents.get(&card_id).map(String::as_str).unwrap_or("");
+                    if !terms.is_empty() {
+                        let title = card["title"].as_str().unwrap_or_default();
+                        let assignee = card["assigneeName"]
+                            .as_str()
+                            .or_else(|| card["assigneeId"].as_str())
+                            .unwrap_or_default();
+                        let tags = card["tags"]
+                            .as_array()
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            })
+                            .unwrap_or_default();
+                        let haystack =
+                            format!("{title}\n{content}\n{tags}\n{assignee}").to_lowercase();
+                        if !terms.iter().all(|term| haystack.contains(term.as_str())) {
+                            return None;
+                        }
+                    }
+                    let metric = metrics.get(&card_id).unwrap_or(&default_metrics);
+                    let view = enrich_card_summary_view(card, content, metric);
+                    Some((parse_card_updated_at_ms(card), card_id, view))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    matched.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let total = matched.len();
+    let start = offset.min(total);
+    let end = start.saturating_add(safe_limit).min(total);
+    let items: Vec<Value> = matched
+        .into_iter()
+        .skip(start)
+        .take(end - start)
+        .map(|(_, _, view)| view)
+        .collect();
+    let has_more = end < total;
+
+    json!({
+        "items": items,
+        "total": total,
+        "hasMore": has_more,
+        "offset": start,
+        "limit": safe_limit,
+    })
 }
 
 pub fn todo_state_from_index_unlocked(
@@ -859,8 +1025,12 @@ fn mark_attachment_slice_synced(
         };
         if let Some((thumb_key, orig_key)) = uploaded_blobs.get(att_id) {
             att["syncState"] = json!("synced");
-            att["remoteThumbKey"] = json!(thumb_key);
-            att["remoteOriginalKey"] = json!(orig_key);
+            if !thumb_key.is_empty() {
+                att["remoteThumbKey"] = json!(thumb_key);
+            }
+            if !orig_key.is_empty() {
+                att["remoteOriginalKey"] = json!(orig_key);
+            }
         } else if att
             .get("remoteOriginalKey")
             .and_then(Value::as_str)
@@ -1079,7 +1249,13 @@ pub(crate) fn find_remote_attachment_blob(
             if att["fileName"].as_str() == Some(file_name) {
                 let key = att["remoteOriginalKey"].as_str()?.trim();
                 if !key.is_empty() {
-                    return Some(("original", key.to_string(), target_path.clone()));
+                    let remote_kind =
+                        if att["kind"].as_str() == Some("file") || key.starts_with("file_") {
+                            "file"
+                        } else {
+                            "original"
+                        };
+                    return Some((remote_kind, key.to_string(), target_path.clone()));
                 }
             }
             None
@@ -1411,6 +1587,84 @@ mod tests {
         delete_todo_card_in_conn(&mut conn, &index, "card-b", None).unwrap();
         let contents_after_hard = read_all_card_contents_from_conn(&conn).unwrap();
         assert!(!contents_after_hard.contains_key("card-b"));
+
+        drop(conn);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn update_todo_cards_batch_in_conn_and_archived_paging_work_cleanly() {
+        let root = std::env::temp_dir().join(format!(
+            "tidydesk-todos-batch-test-{}-{}",
+            std::process::id(),
+            crate::timestamp_string()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let db_path = root.join("tidydesk-local.db");
+        let mut conn = crate::local_db::open_workspace_db_at(&db_path).unwrap();
+
+        let mut index = create_default_todo_index();
+        let make_card = |id: &str, col: &str, title: &str, archived: bool, updated: &str| {
+            json!({
+                "id": id,
+                "boardId": "default-board",
+                "columnId": col,
+                "title": title,
+                "priority": "normal",
+                "tags": ["收口"],
+                "archived": archived,
+                "subtasks": [],
+                "attachments": [],
+                "position": "a0",
+                "revision": 1,
+                "updatedBy": "local",
+                "deletedAt": Value::Null,
+                "createdAt": "100",
+                "updatedAt": updated
+            })
+        };
+
+        let c1 = make_card("c1", "done", "已完成任务 1", false, "100");
+        let c2 = make_card("c2", "done", "已完成任务 2", false, "200");
+        let c3 = make_card("c3", "todo", "进行前任务", false, "300");
+        for (card, body) in [
+            (&c1, "第一篇正文"),
+            (&c2, "第二篇正文 搜索命中"),
+            (&c3, "第三篇正文"),
+        ] {
+            index["cards"].as_array_mut().unwrap().push(card.clone());
+            insert_todo_card_in_conn(&mut conn, &index, card, body).unwrap();
+        }
+
+        let mut batch = Vec::new();
+        for (idx, ts) in [(0usize, "500"), (1usize, "600")] {
+            index["cards"][idx]["archived"] = json!(true);
+            index["cards"][idx]["updatedAt"] = json!(ts);
+            batch.push(index["cards"][idx].clone());
+        }
+        update_todo_cards_batch_in_conn(&mut conn, &index, &batch).unwrap();
+
+        let contents = read_all_card_contents_from_conn(&conn).unwrap();
+        assert_eq!(contents.get("c1").map(String::as_str), Some("第一篇正文"));
+        assert_eq!(
+            contents.get("c2").map(String::as_str),
+            Some("第二篇正文 搜索命中")
+        );
+
+        let metrics = HashMap::new();
+        let page1 = query_archived_cards_page(&index, &contents, &metrics, None, 0, 1);
+        assert_eq!(page1["total"], json!(2));
+        assert_eq!(page1["hasMore"], json!(true));
+        assert_eq!(page1["items"][0]["id"], json!("c2"));
+
+        let page2 = query_archived_cards_page(&index, &contents, &metrics, None, 1, 1);
+        assert_eq!(page2["hasMore"], json!(false));
+        assert_eq!(page2["items"][0]["id"], json!("c1"));
+
+        let filtered =
+            query_archived_cards_page(&index, &contents, &metrics, Some("搜索命中 收口"), 0, 10);
+        assert_eq!(filtered["total"], json!(1));
+        assert_eq!(filtered["items"][0]["id"], json!("c2"));
 
         drop(conn);
         let _ = fs::remove_dir_all(&root);

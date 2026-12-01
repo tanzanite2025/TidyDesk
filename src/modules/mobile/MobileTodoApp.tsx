@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   Camera,
   Check,
   ChevronDown,
@@ -17,9 +18,19 @@ import { resolveDefaultMobileServerEndpoint } from '../../native/web-http-helper
 import type { AccountSessionSnapshot, RemoteWorkspaceInfo } from '../../types/todo';
 import { isAttachmentFileOversized, isImageFile } from '../todos/mediaUtils';
 import { TodoCardModal } from '../todos/TodoCardModal';
+import { TodoArchiveDrawer } from '../todos/TodoArchiveDrawer';
 import { clearCommentDraftCache } from '../todos/TodoCommentsSection';
 import { TodoCardTile } from '../todos/TodoCardTile';
+import { TodoFilterBar } from '../todos/TodoFilterBar';
 import { TodoCommentNotificationBanner, TodoUnreadBell } from '../todos/TodoUnreadBell';
+import {
+  collectBoardTags,
+  EMPTY_TODO_FILTER,
+  filterTodoCards,
+  hasActiveTodoFilter,
+  type TodoFilterCriteria
+} from '../todos/tagsAndFilter';
+import { resolveQuickAdvanceTarget, resolveSameColumnStepBeforeId } from '../todos/ordering';
 import { MobileAuthGate } from './MobileAuthGate';
 import { MobileQuickNotesView } from './MobileQuickNotesView';
 
@@ -63,6 +74,7 @@ const MobileBoardContent: React.FC<{
   const {
     board,
     cards,
+    archivedCards,
     cardsByColumn,
     counts,
     unreadSummary,
@@ -72,6 +84,11 @@ const MobileBoardContent: React.FC<{
     error,
     refreshTodos,
     createCard,
+    deleteCard,
+    setCardArchived,
+    archiveDoneCards,
+    listArchivedCards,
+    moveCard,
     addAttachmentBytes,
     markCardCommentsRead,
     markAllCommentsRead,
@@ -86,23 +103,28 @@ const MobileBoardContent: React.FC<{
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [createModalColumnId, setCreateModalColumnId] = useState<string | null>(null);
   const [showWorkspaceSheet, setShowWorkspaceSheet] = useState(false);
+  const [showArchiveDrawer, setShowArchiveDrawer] = useState(false);
+  const [isArchivingDone, setIsArchivingDone] = useState(false);
   const [workspaces, setWorkspaces] = useState<RemoteWorkspaceInfo[]>([]);
   const [loadingWorkspaces, setLoadingWorkspaces] = useState(false);
   const [newWorkspaceTitle, setNewWorkspaceTitle] = useState('');
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [workspaceActionBusy, setWorkspaceActionBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [filterCriteria, setFilterCriteria] = useState<TodoFilterCriteria>(EMPTY_TODO_FILTER);
   const quickPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const uiStateRef = useRef({
     createModalColumnId,
     selectedCardId,
     showWorkspaceSheet,
+    showArchiveDrawer,
     mobileView
   });
   uiStateRef.current = {
     createModalColumnId,
     selectedCardId,
     showWorkspaceSheet,
+    showArchiveDrawer,
     mobileView
   };
 
@@ -207,6 +229,10 @@ const MobileBoardContent: React.FC<{
             setSelectedCardId(null);
             return;
           }
+          if (ui.showArchiveDrawer) {
+            setShowArchiveDrawer(false);
+            return;
+          }
           if (ui.showWorkspaceSheet) {
             setShowWorkspaceSheet(false);
             return;
@@ -273,6 +299,47 @@ const MobileBoardContent: React.FC<{
   }, [board, cardsByColumn, selectedCardId]);
 
   const activeCards = cardsByColumn[activeColumnId] || [];
+  const availableTags = useMemo(() => collectBoardTags(cards), [cards]);
+  const mobileFilterActive = hasActiveTodoFilter(filterCriteria);
+  const filteredActiveCards = useMemo(
+    () =>
+      mobileFilterActive
+        ? filterTodoCards(activeCards, filterCriteria, session.activeUserId)
+        : activeCards,
+    [activeCards, filterCriteria, mobileFilterActive, session.activeUserId]
+  );
+  const totalBoardCount = useMemo(
+    () =>
+      board
+        ? board.columns.reduce((sum, col) => sum + (cardsByColumn[col.id] || []).length, 0)
+        : activeCards.length,
+    [activeCards.length, board, cardsByColumn]
+  );
+  const matchedBoardCount = useMemo(
+    () =>
+      board
+        ? board.columns.reduce(
+            (sum, col) =>
+              sum +
+              (mobileFilterActive
+                ? filterTodoCards(
+                    cardsByColumn[col.id] || [],
+                    filterCriteria,
+                    session.activeUserId
+                  ).length
+                : (cardsByColumn[col.id] || []).length),
+            0
+          )
+        : filteredActiveCards.length,
+    [
+      board,
+      cardsByColumn,
+      filterCriteria,
+      filteredActiveCards.length,
+      mobileFilterActive,
+      session.activeUserId
+    ]
+  );
 
   const handleQuickCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -384,6 +451,19 @@ const MobileBoardContent: React.FC<{
               onOpenCard={openCardSafely}
               onMarkAllRead={() => void markAllCommentsRead()}
             />
+            <button
+              type="button"
+              onClick={() => setShowArchiveDrawer(true)}
+              className="relative rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              title={`查看已归档待办 (${archivedCards.length})`}
+            >
+              <Archive size={15} />
+              {archivedCards.length > 0 && (
+                <span className="absolute -right-1 -top-1 rounded-full bg-slate-700 px-1 font-mono text-[8px] font-bold text-white">
+                  {archivedCards.length > 99 ? '99+' : archivedCards.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -543,6 +623,17 @@ const MobileBoardContent: React.FC<{
         </button>
       </form>
 
+      <TodoFilterBar
+        compact
+        criteria={filterCriteria}
+        availableTags={availableTags}
+        totalCount={totalBoardCount}
+        matchedCount={matchedBoardCount}
+        unreadTotal={unreadSummary.unreadTotal}
+        currentUserId={session.activeUserId}
+        onChange={setFilterCriteria}
+      />
+
       {visibleError && (
         <div className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
           <span className="flex-1">{visibleError}</span>
@@ -560,23 +651,117 @@ const MobileBoardContent: React.FC<{
 
       {/* Single-Column Card List */}
       <main className="flex-1 space-y-2.5 overflow-y-auto p-4 pb-[calc(5rem+env(safe-area-inset-bottom))]">
-        {activeCards.length === 0 ? (
+        {activeColumnId === 'done' && activeCards.length > 0 && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/75 px-3 py-2 text-[11px] text-emerald-800">
+            <span>已完成 {activeCards.length} 项</span>
+            <button
+              type="button"
+              disabled={isArchivingDone}
+              onClick={() => {
+                if (!confirm(`确认归档全部 ${activeCards.length} 项已完成任务？`)) return;
+                setIsArchivingDone(true);
+                void archiveDoneCards().finally(() => setIsArchivingDone(false));
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-45"
+            >
+              <Archive size={11} />
+              一键归档
+            </button>
+          </div>
+        )}
+        {filteredActiveCards.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-4 py-10 text-center text-[12px] text-slate-500">
-            {isLoading ? '正在从云端同步...' : '当前列暂无待办，可直接拍照或点击上方加号创建'}
+            {isLoading
+              ? '正在从云端同步...'
+              : mobileFilterActive && activeCards.length > 0
+                ? '当前列无符合筛选条件的待办'
+                : '当前列暂无待办，可直接拍照或点击上方加号创建'}
           </div>
         ) : (
-          activeCards.map(card => (
-            <TodoCardTile
-              key={card.id}
-              card={card}
-              isSelected={card.id === selectedCardId}
-              onSelect={() => {
-                setCreateModalColumnId(null);
-                setSelectedCardId(card.id);
-              }}
-              onDragStart={event => event.preventDefault()}
-            />
-          ))
+          filteredActiveCards.map(card => {
+            const advance = resolveQuickAdvanceTarget(card.columnId);
+            const columnCards = cardsByColumn[card.columnId] || [];
+            const upStep = !mobileFilterActive
+              ? resolveSameColumnStepBeforeId({
+                  columnCards,
+                  cardId: card.id,
+                  direction: 'up'
+                })
+              : { shouldMove: false };
+            const downStep = !mobileFilterActive
+              ? resolveSameColumnStepBeforeId({
+                  columnCards,
+                  cardId: card.id,
+                  direction: 'down'
+                })
+              : { shouldMove: false };
+            const topStep = !mobileFilterActive
+              ? resolveSameColumnStepBeforeId({
+                  columnCards,
+                  cardId: card.id,
+                  direction: 'top'
+                })
+              : { shouldMove: false };
+            return (
+              <TodoCardTile
+                key={card.id}
+                card={card}
+                isSelected={card.id === selectedCardId}
+                draggableEnabled={false}
+                quickAdvanceAlwaysVisible
+                onSelect={() => {
+                  setCreateModalColumnId(null);
+                  setSelectedCardId(card.id);
+                }}
+                onDragStart={event => event.preventDefault()}
+                onMoveTop={
+                  topStep.shouldMove && columnCards[1]?.id !== card.id
+                    ? () => {
+                        void moveCard({
+                          id: card.id,
+                          columnId: card.columnId,
+                          beforeId: topStep.beforeId
+                        });
+                      }
+                    : undefined
+                }
+                onMoveUp={
+                  upStep.shouldMove
+                    ? () => {
+                        void moveCard({
+                          id: card.id,
+                          columnId: card.columnId,
+                          beforeId: upStep.beforeId
+                        });
+                      }
+                    : undefined
+                }
+                onMoveDown={
+                  downStep.shouldMove
+                    ? () => {
+                        void moveCard({
+                          id: card.id,
+                          columnId: card.columnId,
+                          beforeId: downStep.beforeId
+                        });
+                      }
+                    : undefined
+                }
+                onQuickAdvance={
+                  advance
+                    ? () => {
+                        const targetHeadId = (cardsByColumn[advance.targetColumnId] || [])[0]?.id;
+                        void moveCard({
+                          id: card.id,
+                          columnId: advance.targetColumnId,
+                          beforeId: targetHeadId
+                        });
+                      }
+                    : undefined
+                }
+              />
+            );
+          })
         )}
       </main>
 
@@ -698,6 +883,21 @@ const MobileBoardContent: React.FC<{
             setCreateModalColumnId(null);
             setSelectedCardId(null);
           }}
+        />
+      )}
+
+      {showArchiveDrawer && (
+        <TodoArchiveDrawer
+          archivedCards={archivedCards}
+          columns={board?.columns || []}
+          onQueryPage={listArchivedCards}
+          onRestore={async cardId => {
+            await setCardArchived(cardId, false);
+          }}
+          onDelete={async cardId => {
+            await deleteCard(cardId);
+          }}
+          onClose={() => setShowArchiveDrawer(false)}
         />
       )}
         </>

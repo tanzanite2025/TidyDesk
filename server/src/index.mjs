@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createAuthService, canWriteWorkspace } from './auth.mjs';
 import { sanitizeWorkspaceId } from './fs_utils.mjs';
 import { createServerStorage } from './storage_factory.mjs';
+import { resolveBlobContentType } from './storage_shared.mjs';
 
 const SERVER_PACKAGE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -484,7 +485,7 @@ export function createSyncServer({
         return;
       }
 
-      const blobMatch = pathname.match(/^\/api\/v1\/media\/blob\/(thumb|original)\/([^/]+)$/);
+      const blobMatch = pathname.match(/^\/api\/v1\/media\/blob\/(thumb|original|file)\/([^/]+)$/);
       if (blobMatch) {
         const [, kind, key] = blobMatch;
         if (method === 'PUT') {
@@ -508,17 +509,21 @@ export function createSyncServer({
             sendJson(res, 403, { error: 'Media blob is not accessible in this workspace' });
             return;
           }
-          const contentType = key.endsWith('.jpg')
-            ? 'image/jpeg'
-            : key.endsWith('.webp')
-              ? 'image/webp'
-              : 'image/png';
-          applyCorsHeaders(res);
-          res.writeHead(200, {
+          const contentType = resolveBlobContentType(key);
+          const headers = {
             'Content-Type': contentType,
             'Content-Length': buf.length,
-            'Cache-Control': 'private, max-age=31536000, immutable'
-          });
+            'Cache-Control': 'private, max-age=31536000, immutable',
+            'X-Content-Type-Options': 'nosniff'
+          };
+          if (kind === 'file') {
+            const rawName = (url.searchParams.get('name') || key).replace(/[\r\n"/\\]/g, '_');
+            const asciiFallback = rawName.replace(/[^\x20-\x7E]/g, '_') || 'attachment';
+            headers['Content-Disposition'] =
+              `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(rawName)}`;
+          }
+          applyCorsHeaders(res);
+          res.writeHead(200, headers);
           res.end(buf);
           return;
         }

@@ -5,6 +5,7 @@ import { mergeCardOnServer } from './merge.mjs';
 import {
   assertCanDeleteCardComment,
   assertInviteUsable,
+  buildMediaPresignPlan,
   canManageWorkspaceInvites,
   computeInviteExpiryMs,
   extractShaFromBlobKey,
@@ -331,20 +332,26 @@ export function createSyncStore(dataDir) {
     return changed;
   }
 
-  function presignMedia({ sha256, mimeType, workspaceId = 'default' }) {
+  function presignMedia({ sha256, mimeType, fileName, kind, workspaceId = 'default' }) {
     reloadIfChanged();
-    if (!sha256 || !/^[a-fA-F0-9]{64}$/.test(sha256)) {
-      throw new Error('Invalid sha256 digest');
+    const plan = buildMediaPresignPlan({ sha256, mimeType, fileName, kind });
+    const existing = db.mediaBySha256[plan.lowerSha];
+    if (plan.kind === 'file') {
+      const filePath = safeBlobPath(blobsDir, 'file', plan.fileKey);
+      const deduplicated = Boolean(existing && filePath && fs.existsSync(filePath));
+      if (deduplicated && grantMediaWorkspace(plan.lowerSha, workspaceId)) {
+        save();
+      }
+      return {
+        deduplicated,
+        kind: 'file',
+        fileKey: plan.fileKey,
+        fileUploadPath: plan.fileUploadPath
+      };
     }
-    const lowerSha = sha256.toLowerCase();
-    const ext =
-      mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
-    const thumbKey = `thumb_${lowerSha}.png`;
-    const originalKey = `orig_${lowerSha}.${ext}`;
 
-    const thumbPath = safeBlobPath(blobsDir, 'thumb', thumbKey);
-    const origPath = safeBlobPath(blobsDir, 'original', originalKey);
-    const existing = db.mediaBySha256[lowerSha];
+    const thumbPath = safeBlobPath(blobsDir, 'thumb', plan.thumbKey);
+    const origPath = safeBlobPath(blobsDir, 'original', plan.originalKey);
     const deduplicated = Boolean(
       existing &&
         thumbPath &&
@@ -352,16 +359,16 @@ export function createSyncStore(dataDir) {
         fs.existsSync(thumbPath) &&
         fs.existsSync(origPath)
     );
-    if (deduplicated && grantMediaWorkspace(lowerSha, workspaceId)) {
+    if (deduplicated && grantMediaWorkspace(plan.lowerSha, workspaceId)) {
       save();
     }
 
     return {
       deduplicated,
-      thumbKey,
-      originalKey,
-      thumbUploadPath: `/api/v1/media/blob/thumb/${thumbKey}`,
-      originalUploadPath: `/api/v1/media/blob/original/${originalKey}`
+      thumbKey: plan.thumbKey,
+      originalKey: plan.originalKey,
+      thumbUploadPath: plan.thumbUploadPath,
+      originalUploadPath: plan.originalUploadPath
     };
   }
 
@@ -372,7 +379,7 @@ export function createSyncStore(dataDir) {
     const effectiveSha = headerSha || keySha;
     if (effectiveSha) {
       const patch =
-        kind === 'original'
+        kind === 'original' || kind === 'file'
           ? { originalKey: key, sizeBytes: buffer.length, uploadedAt: String(Date.now()) }
           : { thumbKey: key };
       if (grantMediaWorkspace(effectiveSha, workspaceId, patch)) {

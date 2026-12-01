@@ -77,12 +77,14 @@ use sync::{
     SyncExecutionLockState, SyncOutboxState, SyncRealtimeState,
 };
 use todos::{
-    todos_add_attachment_bytes, todos_add_card_comment, todos_create_card, todos_delete_attachment,
-    todos_delete_card, todos_delete_card_comment, todos_get_card_detail, todos_get_counts,
-    todos_get_unread_comment_summary, todos_list_card_comments, todos_mark_all_comments_read,
-    todos_mark_card_comments_read, todos_move_card, todos_pick_and_add_attachment,
+    todos_add_attachment_bytes, todos_add_card_comment, todos_archive_done_cards,
+    todos_create_card, todos_delete_attachment, todos_delete_card, todos_delete_card_comment,
+    todos_delete_card_draft, todos_get_card_detail, todos_get_card_draft, todos_get_counts,
+    todos_get_unread_comment_summary, todos_list_archived_cards, todos_list_card_comments,
+    todos_mark_all_comments_read, todos_mark_card_comments_read, todos_move_card,
+    todos_open_attachment_file, todos_pick_and_add_attachment, todos_pick_and_add_file_attachment,
     todos_read_state, todos_set_card_cover, todos_start_snip_for_card,
-    todos_update_attachment_meta, todos_update_card, TodoStoreState,
+    todos_update_attachment_meta, todos_update_card, todos_upsert_card_draft, TodoStoreState,
 };
 use tool_windows::{
     close_todo_window, open_todo_window, todos_consume_pending_focus_card, TodoFocusCardState,
@@ -123,11 +125,18 @@ macro_rules! tidydesk_generate_handler {
             todos_get_counts,
             todos_create_card,
             todos_update_card,
+            todos_archive_done_cards,
+            todos_list_archived_cards,
+            todos_get_card_draft,
+            todos_upsert_card_draft,
+            todos_delete_card_draft,
             todos_delete_card,
             todos_move_card,
             todos_get_card_detail,
             todos_add_attachment_bytes,
             todos_pick_and_add_attachment,
+            todos_pick_and_add_file_attachment,
+            todos_open_attachment_file,
             todos_delete_attachment,
             todos_set_card_cover,
             todos_update_attachment_meta,
@@ -214,11 +223,18 @@ macro_rules! tidydesk_generate_handler {
             todos_get_counts,
             todos_create_card,
             todos_update_card,
+            todos_archive_done_cards,
+            todos_list_archived_cards,
+            todos_get_card_draft,
+            todos_upsert_card_draft,
+            todos_delete_card_draft,
             todos_delete_card,
             todos_move_card,
             todos_get_card_detail,
             todos_add_attachment_bytes,
             todos_pick_and_add_attachment,
+            todos_pick_and_add_file_attachment,
+            todos_open_attachment_file,
             todos_delete_attachment,
             todos_set_card_cover,
             todos_update_attachment_meta,
@@ -384,6 +400,7 @@ fn main() {
             schedule_restore_stickers(handle.clone());
             schedule_restore_sticky_notes(handle.clone());
             sync::schedule_restore_realtime_sync(handle.clone());
+            todos::schedule_todo_due_reminders(handle.clone());
             Ok(())
         })
         .invoke_handler(tidydesk_generate_handler!())
