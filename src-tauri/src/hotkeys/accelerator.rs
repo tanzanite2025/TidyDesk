@@ -96,10 +96,10 @@ fn normalize_accelerator(raw: &str) -> Result<String, String> {
         }
     }
     let Some(key) = key else {
-        return Err("请按 Ctrl 或 Alt + 一个主键".to_string());
+        return Err("请按 Ctrl / Alt + 主键，或 F1–F12 功能键".to_string());
     };
-    if !ctrl && !alt {
-        return Err("请至少使用 Ctrl 或 Alt + 一个主键".to_string());
+    if !ctrl && !alt && !is_function_key(&key) {
+        return Err("普通按键需搭配 Ctrl 或 Alt，或直接使用 F1–F12 功能键".to_string());
     }
     let accelerator = build_accelerator(ctrl, alt, shift, meta, &key);
     if is_reserved_accelerator(&accelerator) {
@@ -194,9 +194,39 @@ pub(super) fn display_accelerator(accelerator: &str) -> String {
             "arrowright" => "→".to_string(),
             "pageup" => "PageUp".to_string(),
             "pagedown" => "PageDown".to_string(),
-            value if value.len() == 1 => value.to_ascii_uppercase(),
+            value if value.len() == 1 || is_function_key(value) => value.to_ascii_uppercase(),
             value => value.to_string(),
         })
         .collect::<Vec<_>>()
         .join("+")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_and_display_accepts_function_keys_and_shift_function_combos() {
+        for (raw, expected_norm, expected_disp) in [
+            ("F1", "f1", "F1"),
+            ("Ctrl+F1", "ctrl+f1", "Ctrl+F1"),
+            ("Shift+F1", "shift+f1", "Shift+F1"),
+            ("f3", "f3", "F3"),
+            ("Shift+F3", "shift+f3", "Shift+F3"),
+            ("Ctrl+F3", "ctrl+f3", "Ctrl+F3"),
+        ] {
+            let norm = normalize_accelerator(raw).expect("function key combo should be valid");
+            assert_eq!(norm, expected_norm);
+            assert_eq!(display_accelerator(&norm), expected_disp);
+        }
+    }
+
+    #[test]
+    fn normalize_rejects_bare_character_keys_and_reserved_combos() {
+        assert!(normalize_accelerator("a").is_err());
+        assert!(normalize_accelerator("Space").is_err());
+        assert!(normalize_accelerator("Shift+A").is_err());
+        assert!(normalize_accelerator("Ctrl+C").is_err());
+        assert!(normalize_accelerator("Alt+Tab").is_err());
+    }
 }

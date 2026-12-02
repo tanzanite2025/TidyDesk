@@ -465,7 +465,9 @@ export function createDesktopUnsupportedStubs(): DesktopOnlyNamespaces {
       getSettings: () => unsupportedDesktop('hotkeys'),
       validateBinding: () => unsupportedDesktop('hotkeys'),
       updateBinding: () => unsupportedDesktop('hotkeys'),
-      resetDefaults: () => unsupportedDesktop('hotkeys')
+      resetDefaults: () => unsupportedDesktop('hotkeys'),
+      retryConflicts: () => unsupportedDesktop('hotkeys'),
+      setRecordingPause: () => unsupportedDesktop('hotkeys')
     },
     clipboard: {
       readText: async () => ''

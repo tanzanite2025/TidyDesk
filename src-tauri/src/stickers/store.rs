@@ -1,4 +1,4 @@
-use super::model::{StickerRecord, StickerStateFile};
+use super::model::{normalize_sticker_state, StickerRecord, StickerStateFile};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -41,12 +41,7 @@ pub fn ensure_storage_unlocked(app: &AppHandle) -> Result<(), String> {
         .map_err(|err| format!("failed to create sticker image root: {err}"))?;
     let state_path = sticker_state_path(app)?;
     if !state_path.exists() {
-        write_sticker_state_unlocked(
-            app,
-            &StickerStateFile {
-                stickers: Vec::new(),
-            },
-        )?;
+        write_sticker_state_unlocked(app, &StickerStateFile::default())?;
     }
     Ok(())
 }
@@ -69,22 +64,21 @@ pub fn read_sticker_state(app: &AppHandle) -> Result<StickerStateFile, String> {
 fn read_sticker_state_unlocked(app: &AppHandle) -> Result<StickerStateFile, String> {
     let path = sticker_state_path(app)?;
     match fs::read_to_string(&path) {
-        Ok(content) => match serde_json::from_str(&content) {
-            Ok(state) => Ok(state),
+        Ok(content) => match serde_json::from_str::<StickerStateFile>(&content) {
+            Ok(mut state) => {
+                normalize_sticker_state(&mut state);
+                Ok(state)
+            }
             Err(err) => {
                 let backup_path = crate::persistence::backup_corrupt_file(&path, "sticker state")?;
                 eprintln!(
                     "[TIDYDESK] Backed up corrupt sticker state to {}: {err}",
                     backup_path.display()
                 );
-                Ok(StickerStateFile {
-                    stickers: Vec::new(),
-                })
+                Ok(StickerStateFile::default())
             }
         },
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(StickerStateFile {
-            stickers: Vec::new(),
-        }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(StickerStateFile::default()),
         Err(err) => Err(format!("failed to read sticker state: {err}")),
     }
 }

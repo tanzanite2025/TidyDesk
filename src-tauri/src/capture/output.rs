@@ -46,6 +46,27 @@ pub fn copy_png_bytes_to_clipboard(png: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Read an image from the OS clipboard (if available) and encode it as fast PNG bytes.
+pub fn read_clipboard_image_png() -> Result<Option<(Vec<u8>, u32, u32)>, String> {
+    let mut clipboard =
+        Clipboard::new().map_err(|err| format!("failed to access system clipboard: {err}"))?;
+    let image = match clipboard.get_image() {
+        Ok(img) => img,
+        Err(arboard::Error::ContentNotAvailable) => return Ok(None),
+        Err(err) => return Err(format!("failed to read clipboard image: {err}")),
+    };
+    let width =
+        u32::try_from(image.width).map_err(|_| "clipboard image width overflow".to_string())?;
+    let height =
+        u32::try_from(image.height).map_err(|_| "clipboard image height overflow".to_string())?;
+    if width == 0 || height == 0 {
+        return Ok(None);
+    }
+    let png =
+        crate::capture::screen_gdi::encode_rgba_png_fast(image.bytes.as_ref(), width, height)?;
+    Ok(Some((png, width, height)))
+}
+
 /// Prompt a native save dialog and write PNG bytes to the chosen path.
 pub fn save_png_bytes_with_dialog(
     png: &[u8],

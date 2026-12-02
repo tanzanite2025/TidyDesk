@@ -22,7 +22,7 @@ pub struct MonitorSnapshot {
     pub scale_factor: f64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnipRectPayload {
     pub x: f64,

@@ -1,11 +1,13 @@
 use super::accelerator::{display_accelerator, validate_binding, HotkeyValidationResult};
 use super::runtime::{
-    register_action_shortcut, registered_accelerator, runtime_status, set_runtime_status,
-    unregister_registered_accelerator, HotkeyRegistrationStatus, RuntimeHotkeyBinding,
+    clear_recording_pause_flag, register_action_shortcut, registered_accelerator,
+    reset_runtime_and_register_all, retry_conflict_bindings, runtime_status, set_recording_pause,
+    set_runtime_status, unregister_registered_accelerator, HotkeyRegistrationStatus,
+    RuntimeHotkeyBinding,
 };
 use super::store::{
-    action_label, all_actions, default_binding, read_hotkey_settings, update_stored_binding,
-    write_hotkey_settings, HotkeyAction, HotkeySettingsFile,
+    action_label, all_actions, default_hotkey_settings, read_hotkey_settings,
+    update_stored_binding, write_hotkey_settings, HotkeyAction, HotkeySettingsFile,
 };
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -95,6 +97,7 @@ pub fn hotkeys_update_binding(
         });
     }
 
+    clear_recording_pause_flag(&app)?;
     let normalized = validation.normalized_accelerator.clone();
     let old_registered = registered_accelerator(&app, &payload.action)?;
     unregister_registered_accelerator(&app, old_registered.as_deref());
@@ -173,32 +176,47 @@ pub fn hotkeys_update_binding(
 
 #[tauri::command]
 pub fn hotkeys_reset_defaults(app: AppHandle) -> Result<HotkeyUpdateResult, String> {
-    let mut final_result: Option<HotkeyUpdateResult> = None;
-    for action in all_actions().into_iter().rev() {
-        let def = default_binding(action);
-        let res = hotkeys_update_binding(
-            app.clone(),
-            HotkeyBindingUpdatePayload {
-                action: def.action,
-                accelerator: def.accelerator,
-                enabled: def.enabled,
-            },
-        )?;
-        let failed = !res.success;
-        final_result = Some(res);
-        if failed {
-            break;
-        }
+    for action in all_actions() {
+        let old_registered = registered_accelerator(&app, &action)?;
+        unregister_registered_accelerator(&app, old_registered.as_deref());
     }
-    Ok(final_result.unwrap_or_else(|| HotkeyUpdateResult {
-        success: true,
-        reason: None,
-        message: "已恢复默认快捷键".to_string(),
-        settings: HotkeySettingsPayload {
-            version: 1,
-            bindings: Vec::new(),
-        },
-    }))
+    let defaults = default_hotkey_settings();
+    write_hotkey_settings(&app, &defaults)?;
+    let failures = reset_runtime_and_register_all(&app, &defaults)?;
+    let settings = settings_payload(&app, &defaults);
+    if failures.is_empty() {
+        Ok(HotkeyUpdateResult {
+            success: true,
+            reason: None,
+            message: "已恢复默认快捷键".to_string(),
+            settings,
+        })
+    } else {
+        let conflicted = failures
+            .iter()
+            .map(|(action, _)| action_label(action))
+            .collect::<Vec<_>>()
+            .join("、");
+        Ok(HotkeyUpdateResult {
+            success: false,
+            reason: Some("externalConflict".to_string()),
+            message: format!("已恢复默认配置，但以下快捷键被系统或其他软件占用：{conflicted}"),
+            settings,
+        })
+    }
+}
+
+#[tauri::command]
+pub fn hotkeys_set_recording_pause(app: AppHandle, paused: bool) -> Result<(), String> {
+    set_recording_pause(&app, paused)
+}
+
+#[tauri::command]
+pub fn hotkeys_retry_conflicts(app: AppHandle) -> Result<HotkeySettingsPayload, String> {
+    clear_recording_pause_flag(&app)?;
+    retry_conflict_bindings(&app)?;
+    let settings = read_hotkey_settings(&app)?;
+    Ok(settings_payload(&app, &settings))
 }
 
 fn settings_payload(app: &AppHandle, settings: &HotkeySettingsFile) -> HotkeySettingsPayload {

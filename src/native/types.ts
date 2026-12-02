@@ -154,6 +154,8 @@ export interface NativeHotkeysClient {
   validateBinding: (payload: HotkeyBindingValidationPayload) => Promise<HotkeyValidationResult>;
   updateBinding: (payload: HotkeyBindingUpdatePayload) => Promise<HotkeyUpdateResult>;
   resetDefaults: () => Promise<HotkeyUpdateResult>;
+  retryConflicts: () => Promise<HotkeySettings>;
+  setRecordingPause: (paused: boolean) => Promise<void>;
 }
 
 export interface NativeClipboardClient {

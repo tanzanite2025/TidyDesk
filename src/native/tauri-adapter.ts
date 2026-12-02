@@ -261,7 +261,10 @@ export function createTauriNativeClient(): NativeClient {
         invoke<HotkeyValidationResult>('hotkeys_validate_binding', { payload }),
       updateBinding: (payload: HotkeyBindingUpdatePayload) =>
         invoke<HotkeyUpdateResult>('hotkeys_update_binding', { payload }),
-      resetDefaults: () => invoke<HotkeyUpdateResult>('hotkeys_reset_defaults')
+      resetDefaults: () => invoke<HotkeyUpdateResult>('hotkeys_reset_defaults'),
+      retryConflicts: () => invoke<HotkeySettings>('hotkeys_retry_conflicts'),
+      setRecordingPause: (paused: boolean) =>
+        invoke<void>('hotkeys_set_recording_pause', { paused })
     },
     clipboard: {
       readText: () => invoke<string>('clipboard_read_text')

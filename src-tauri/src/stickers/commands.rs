@@ -1,9 +1,11 @@
 use super::model::{
-    sanitize_sticker_id, StickerDataPayload, StickerPinResultPayload, StickerRecord,
-    StickerUpdatedPayload, StickerWindowBounds, STICKER_UPDATED_EVENT,
+    is_sticker_visible, next_sticker_group, sanitize_sticker_id, StickerDataPayload,
+    StickerPinResultPayload, StickerRecord, StickerStateFile, StickerUpdatedPayload,
+    StickerWindowBounds, STICKER_UPDATED_EVENT,
 };
 use super::native_window::{
-    close_native_sticker, ensure_native_sticker, update_native_sticker_pin,
+    close_native_sticker, ensure_native_sticker, sync_native_stickers_visibility,
+    update_native_sticker_pin,
 };
 use super::store::{
     ensure_storage, images_root, mutate_sticker_state, read_sticker_state, upsert_sticker,
@@ -28,23 +30,35 @@ pub fn notify_sticker_message(app: &AppHandle, title: &str, body: &str) {
     }
 }
 
+fn collect_visible_stickers(state: &StickerStateFile) -> Vec<StickerRecord> {
+    state
+        .stickers
+        .iter()
+        .filter(|sticker| is_sticker_visible(state, sticker))
+        .cloned()
+        .collect()
+}
+
 pub fn schedule_restore_stickers(app: AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         std::thread::sleep(Duration::from_millis(600));
-        let stickers = match mutate_sticker_state(&app, |state| {
+        let state = match mutate_sticker_state(&app, |state| {
             state
                 .stickers
                 .retain(|sticker| Path::new(&sticker.image_path).exists());
-            Ok(state.stickers.clone())
+            Ok(state.clone())
         }) {
-            Ok(list) => list,
+            Ok(snapshot) => snapshot,
             Err(err) => {
                 eprintln!("[TIDYDESK] Failed to read stickers for delayed restore: {err}");
                 return;
             }
         };
 
-        for sticker in &stickers {
+        for sticker in &state.stickers {
+            if !is_sticker_visible(&state, sticker) {
+                continue;
+            }
             if let Err(err) = ensure_native_sticker(&app, sticker) {
                 eprintln!("[TIDYDESK] Failed to restore sticker {}: {err}", sticker.id);
             }
@@ -65,17 +79,19 @@ pub fn create_sticker_from_png(
     let image_path = images_root(app)?.join(format!("{sticker_id}.png"));
     fs::write(&image_path, png).map_err(|err| format!("failed to write sticker image: {err}"))?;
 
-    let sticker = StickerRecord {
-        id: sticker_id.clone(),
-        image_path: image_path.display().to_string(),
-        bounds,
-        always_on_top: false,
-        created_at: crate::timestamp_string(),
-    };
-
-    mutate_sticker_state(app, |state| {
+    let (sticker, visible_after_create) = mutate_sticker_state(app, |state| {
+        let sticker = StickerRecord {
+            id: sticker_id.clone(),
+            image_path: image_path.display().to_string(),
+            bounds,
+            always_on_top: false,
+            created_at: crate::timestamp_string(),
+            group_id: state.active_group_id.clone(),
+        };
+        // Pasting a new sticker while hidden should immediately reveal the active group.
+        state.all_hidden = false;
         upsert_sticker(state, sticker.clone());
-        Ok(())
+        Ok((sticker, collect_visible_stickers(state)))
     })?;
     if let Err(err) = ensure_native_sticker(app, &sticker) {
         let _ = mutate_sticker_state(app, |state| {
@@ -85,7 +101,79 @@ pub fn create_sticker_from_png(
         let _ = fs::remove_file(&image_path);
         return Err(err);
     }
+    let _ = sync_native_stickers_visibility(app, &visible_after_create);
     Ok(sticker_id)
+}
+
+pub fn toggle_all_stickers_visibility(app: &AppHandle) -> Result<(bool, usize), String> {
+    ensure_storage(app)?;
+    let (now_hidden, visible_stickers, active_group_count) = mutate_sticker_state(app, |state| {
+        state.all_hidden = !state.all_hidden;
+        let active_count = state
+            .stickers
+            .iter()
+            .filter(|s| s.group_id == state.active_group_id)
+            .count();
+        Ok((
+            state.all_hidden,
+            collect_visible_stickers(state),
+            active_count,
+        ))
+    })?;
+    sync_native_stickers_visibility(app, &visible_stickers)?;
+    Ok((now_hidden, active_group_count))
+}
+
+pub fn switch_to_next_sticker_group(app: &AppHandle) -> Result<(String, String, usize), String> {
+    ensure_storage(app)?;
+    let (group_id, group_name, group_count, visible_stickers) =
+        mutate_sticker_state(app, |state| {
+            let next_group = next_sticker_group(state)
+                .ok_or_else(|| "no sticker group available".to_string())?;
+            state.active_group_id = next_group.id.clone();
+            state.all_hidden = false;
+            let count = state
+                .stickers
+                .iter()
+                .filter(|s| s.group_id == state.active_group_id)
+                .count();
+            Ok((
+                next_group.id,
+                next_group.name,
+                count,
+                collect_visible_stickers(state),
+            ))
+        })?;
+    sync_native_stickers_visibility(app, &visible_stickers)?;
+    Ok((group_id, group_name, group_count))
+}
+
+pub fn move_sticker_to_next_group_by_id(
+    app: &AppHandle,
+    sticker_id: &str,
+) -> Result<String, String> {
+    ensure_storage(app)?;
+    let (target_group_name, visible_stickers) = mutate_sticker_state(app, |state| {
+        let next_group =
+            next_sticker_group(state).ok_or_else(|| "no sticker group available".to_string())?;
+        let Some(sticker) = state.stickers.iter_mut().find(|item| item.id == sticker_id) else {
+            return Err("Sticker not found".to_string());
+        };
+        let target = if sticker.group_id == next_group.id {
+            state
+                .groups
+                .iter()
+                .find(|g| g.id != sticker.group_id)
+                .cloned()
+                .unwrap_or(next_group)
+        } else {
+            next_group
+        };
+        sticker.group_id = target.id.clone();
+        Ok((target.name, collect_visible_stickers(state)))
+    })?;
+    sync_native_stickers_visibility(app, &visible_stickers)?;
+    Ok(target_group_name)
 }
 
 pub fn toggle_sticker_pin_by_id(app: &AppHandle, sticker_id: &str) -> Result<Option<bool>, String> {

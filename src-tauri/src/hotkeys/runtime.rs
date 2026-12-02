@@ -23,7 +23,13 @@ pub(super) struct RuntimeHotkeyBinding {
 }
 
 #[derive(Debug, Default)]
-pub struct HotkeyRuntimeState(Mutex<HashMap<HotkeyAction, RuntimeHotkeyBinding>>);
+struct HotkeyRuntimeInner {
+    bindings: HashMap<HotkeyAction, RuntimeHotkeyBinding>,
+    recording_paused: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct HotkeyRuntimeState(Mutex<HotkeyRuntimeInner>);
 
 pub fn register_configured_hotkeys(app: &AppHandle) {
     crate::capture::clear_pending_sticker_cache(app);
@@ -35,6 +41,79 @@ pub fn register_configured_hotkeys(app: &AppHandle) {
         }
         Err(err) => eprintln!("[TIDYDESK] Failed to read hotkey settings: {err}"),
     }
+}
+
+pub(super) fn retry_conflict_bindings(app: &AppHandle) -> Result<(), String> {
+    let settings = read_hotkey_settings(app)?;
+    for binding in settings.bindings {
+        if !binding.enabled {
+            continue;
+        }
+        let status = runtime_status(app, &binding.action)?;
+        if matches!(
+            status.status,
+            HotkeyRegistrationStatus::Conflict | HotkeyRegistrationStatus::Unset
+        ) && binding.accelerator.is_some()
+        {
+            register_stored_binding(app, binding);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn set_recording_pause(app: &AppHandle, paused: bool) -> Result<(), String> {
+    if paused {
+        let to_unregister: Vec<String> = {
+            let state = app.state::<HotkeyRuntimeState>();
+            let mut inner = state
+                .0
+                .lock()
+                .map_err(|_| "failed to lock hotkey runtime state".to_string())?;
+            if inner.recording_paused {
+                return Ok(());
+            }
+            inner.recording_paused = true;
+            inner
+                .bindings
+                .values()
+                .filter_map(|binding| binding.registered_accelerator.clone())
+                .collect()
+        };
+        for acc in to_unregister {
+            unregister_registered_accelerator(app, Some(&acc));
+        }
+        return Ok(());
+    }
+
+    let was_paused = {
+        let state = app.state::<HotkeyRuntimeState>();
+        let mut inner = state
+            .0
+            .lock()
+            .map_err(|_| "failed to lock hotkey runtime state".to_string())?;
+        let prev = inner.recording_paused;
+        inner.recording_paused = false;
+        prev
+    };
+    if !was_paused {
+        return Ok(());
+    }
+
+    let settings = read_hotkey_settings(app)?;
+    for binding in settings.bindings {
+        register_stored_binding(app, binding);
+    }
+    Ok(())
+}
+
+pub(super) fn clear_recording_pause_flag(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<HotkeyRuntimeState>();
+    let mut inner = state
+        .0
+        .lock()
+        .map_err(|_| "failed to lock hotkey runtime state".to_string())?;
+    inner.recording_paused = false;
+    Ok(())
 }
 
 fn register_stored_binding(app: &AppHandle, binding: StoredHotkeyBinding) {
@@ -105,12 +184,97 @@ pub(super) fn register_action_shortcut(
 
 fn handle_hotkey_action(app: &AppHandle, action: &HotkeyAction) {
     match action {
+        HotkeyAction::StartSnip => {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if crate::capture::is_snip_session_busy(&app_clone) {
+                    return;
+                }
+                if let Err(err) = crate::capture::open_snip_window(&app_clone) {
+                    eprintln!("[TIDYDESK] Failed to open snip via hotkey: {err}");
+                    crate::stickers::notify_sticker_message(&app_clone, "截屏失败", &err);
+                }
+            });
+        }
+        HotkeyAction::SnipAutoCopy => {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if crate::capture::is_snip_session_busy(&app_clone) {
+                    return;
+                }
+                if let Err(err) = crate::capture::open_snip_window_auto_copy(&app_clone) {
+                    eprintln!("[TIDYDESK] Failed to open auto-copy snip via hotkey: {err}");
+                    crate::stickers::notify_sticker_message(&app_clone, "截屏并复制失败", &err);
+                }
+            });
+        }
+        HotkeyAction::CustomSnip => {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if crate::capture::is_snip_session_busy(&app_clone) {
+                    return;
+                }
+                if let Err(err) = crate::capture::open_snip_window_custom(&app_clone) {
+                    eprintln!("[TIDYDESK] Failed to open custom snip via hotkey: {err}");
+                    crate::stickers::notify_sticker_message(&app_clone, "自定义截屏失败", &err);
+                }
+            });
+        }
         HotkeyAction::PastePendingSticker => {
             let app_clone = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(err) = crate::capture::paste_pending_sticker(&app_clone) {
                     eprintln!("[TIDYDESK] Failed to paste pending sticker: {err}");
                     crate::stickers::notify_sticker_message(&app_clone, "截图贴纸失败", &err);
+                }
+            });
+        }
+        HotkeyAction::ToggleAllStickersVisibility => {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                match crate::stickers::toggle_all_stickers_visibility(&app_clone) {
+                    Ok((now_hidden, active_count)) => {
+                        let summary = if now_hidden {
+                            format!("已隐藏当前贴图组 {active_count} 张贴纸，再按一次恢复")
+                        } else {
+                            format!("已显示当前贴图组 {active_count} 张贴纸")
+                        };
+                        crate::stickers::notify_sticker_message(
+                            &app_clone,
+                            if now_hidden {
+                                "贴图已隐藏"
+                            } else {
+                                "贴图已恢复显示"
+                            },
+                            &summary,
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!("[TIDYDESK] Failed to toggle stickers visibility: {err}");
+                        crate::stickers::notify_sticker_message(
+                            &app_clone,
+                            "切换贴图显示失败",
+                            &err,
+                        );
+                    }
+                }
+            });
+        }
+        HotkeyAction::SwitchStickerGroup => {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                match crate::stickers::switch_to_next_sticker_group(&app_clone) {
+                    Ok((_group_id, group_name, count)) => {
+                        crate::stickers::notify_sticker_message(
+                            &app_clone,
+                            &format!("已切换至「{group_name}」"),
+                            &format!("当前组共有 {count} 张贴纸"),
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!("[TIDYDESK] Failed to switch sticker group: {err}");
+                        crate::stickers::notify_sticker_message(&app_clone, "切换贴图组失败", &err);
+                    }
                 }
             });
         }
@@ -151,11 +315,12 @@ pub(super) fn registered_accelerator(
     action: &HotkeyAction,
 ) -> Result<Option<String>, String> {
     let state = app.state::<HotkeyRuntimeState>();
-    let registry = state
+    let inner = state
         .0
         .lock()
         .map_err(|_| "failed to lock hotkey runtime state".to_string())?;
-    Ok(registry
+    Ok(inner
+        .bindings
         .get(action)
         .and_then(|binding| binding.registered_accelerator.clone()))
 }
@@ -175,11 +340,11 @@ pub(super) fn runtime_status(
     action: &HotkeyAction,
 ) -> Result<RuntimeHotkeyBinding, String> {
     let state = app.state::<HotkeyRuntimeState>();
-    let registry = state
+    let inner = state
         .0
         .lock()
         .map_err(|_| "failed to lock hotkey runtime state".to_string())?;
-    Ok(registry.get(action).cloned().unwrap_or_default())
+    Ok(inner.bindings.get(action).cloned().unwrap_or_default())
 }
 
 pub(super) fn set_runtime_status(
@@ -188,10 +353,33 @@ pub(super) fn set_runtime_status(
     status: RuntimeHotkeyBinding,
 ) -> Result<(), String> {
     let state = app.state::<HotkeyRuntimeState>();
-    let mut registry = state
+    let mut inner = state
         .0
         .lock()
         .map_err(|_| "failed to lock hotkey runtime state".to_string())?;
-    registry.insert(action, status);
+    inner.bindings.insert(action, status);
     Ok(())
+}
+
+pub(super) fn reset_runtime_and_register_all(
+    app: &AppHandle,
+    settings: &super::store::HotkeySettingsFile,
+) -> Result<Vec<(HotkeyAction, String)>, String> {
+    clear_recording_pause_flag(app)?;
+    let mut failures = Vec::new();
+    for binding in &settings.bindings {
+        register_stored_binding(app, binding.clone());
+        if binding.enabled {
+            let status = runtime_status(app, &binding.action)?;
+            if matches!(status.status, HotkeyRegistrationStatus::Conflict) {
+                failures.push((
+                    binding.action.clone(),
+                    status
+                        .message
+                        .unwrap_or_else(|| "系统或其他应用已占用".to_string()),
+                ));
+            }
+        }
+    }
+    Ok(failures)
 }

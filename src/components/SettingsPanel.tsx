@@ -21,7 +21,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, variant =
   const [residentError, setResidentError] = React.useState('');
   const [isSavingResident, setIsSavingResident] = React.useState(false);
   const [showHotkeySettings, setShowHotkeySettings] = React.useState(false);
-  const [pasteHotkeyDisplay, setPasteHotkeyDisplay] = React.useState('Ctrl+Alt+V');
+  const [pasteHotkeyDisplay, setPasteHotkeyDisplay] = React.useState('F3');
   const {
     metadata,
     snapshot,

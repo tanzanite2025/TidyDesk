@@ -205,10 +205,18 @@ export function useSnipSession() {
       .then(async result => {
         if (requestId !== loadRequestIdRef.current) return;
         if (result.success && result.imageUrl) {
+          const nextTarget = result.targetKind ?? 'standard';
           setBgImage(result.imageUrl);
           setSessionId(result.sessionId ?? null);
-          setTargetKind(result.targetKind ?? 'standard');
+          setTargetKind(nextTarget);
           setMonitorMeta(result.monitor ?? null);
+          if (nextTarget === 'custom_repeat' && result.initialRect) {
+            const clamped = clampRectToViewport(result.initialRect);
+            if (clamped.width >= MIN_SNIP_SIZE && clamped.height >= MIN_SNIP_SIZE) {
+              setSelection(clamped);
+              setPhase('ready');
+            }
+          }
           setBgError(null);
           try {
             const imgEl = await loadBackdropImageElement(result.imageUrl);
@@ -568,6 +576,9 @@ export function useSnipSession() {
           } else {
             setSelection(next);
             setPhase('ready');
+            if (stateRef.current.targetKind === 'auto_copy') {
+              void completeSelection('copy', next);
+            }
           }
           break;
         }
@@ -609,7 +620,7 @@ export function useSnipSession() {
         }
       }
     },
-    [cancelPendingPointerFrame]
+    [cancelPendingPointerFrame, completeSelection]
   );
 
   // Global window pointer listeners prevent lost mouseup when dragging outside overlay edges.

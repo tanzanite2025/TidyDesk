@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, Check, Keyboard, RotateCcw, X } from 'lucide-react';
+import { AlertCircle, Check, Keyboard, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { nativeClient } from '../native/native-client';
 import type {
   HotkeyAction,
@@ -16,7 +16,12 @@ interface HotkeySettingsDialogProps {
 }
 
 const ACTION_DESCRIPTIONS: Record<HotkeyAction, string> = {
-  paste_pending_sticker: '将最近一次截图直接贴到桌面',
+  start_snip: '开启交互式桌面截屏（默认框选并可标注或贴图）',
+  snip_auto_copy: '框选完成松手即自动复制进系统剪贴板并收起',
+  custom_snip: '复现上次截图选区尺寸与位置，可直接回车秒截或微调',
+  paste_pending_sticker: '将系统剪贴板图片或最近待贴截图直接贴到桌面',
+  toggle_all_stickers_visibility: '一键隐藏或恢复显示当前贴图组全部贴纸（不丢失位置）',
+  switch_sticker_group: '在多个桌面贴图组之间轮换切换（贴图组 1 ↔ 贴图组 2）',
   toggle_quick_capture: '快速打开或收起「快捷记录」独立窗口',
   new_sticky_note: '直接在桌面新建并弹出一张可编辑便签'
 };
@@ -54,15 +59,46 @@ export const HotkeySettingsDialog: React.FC<HotkeySettingsDialogProps> = ({ onCl
   const [isLoading, setIsLoading] = React.useState(true);
   const [isSaving, setIsSaving] = React.useState(false);
 
+  const pauseQueueRef = React.useRef<Promise<void>>(Promise.resolve());
+  const activeRecordersRef = React.useRef<Set<HotkeyAction>>(new Set());
+  const onSavedRef = React.useRef(onSaved);
+  onSavedRef.current = onSaved;
+
+  const syncRecordingPause = React.useCallback((paused: boolean) => {
+    pauseQueueRef.current = pauseQueueRef.current
+      .then(() => nativeClient.hotkeys.setRecordingPause(paused))
+      .catch(err => {
+        console.warn('[TIDYDESK] Failed updating hotkey recording pause:', err);
+      });
+  }, []);
+
+  const handleRecorderStateChange = React.useCallback(
+    (action: HotkeyAction, recording: boolean) => {
+      const activeSet = activeRecordersRef.current;
+      const wasActive = activeSet.size > 0;
+      if (recording) {
+        activeSet.add(action);
+      } else {
+        activeSet.delete(action);
+      }
+      const isNowActive = activeSet.size > 0;
+      if (isNowActive !== wasActive) {
+        syncRecordingPause(isNowActive);
+      }
+    },
+    [syncRecordingPause]
+  );
+
   React.useEffect(() => {
     let disposed = false;
     nativeClient.hotkeys
-      .getSettings()
+      .retryConflicts()
       .then(nextSettings => {
         if (disposed) return;
         setSettings(nextSettings);
         setDrafts(toDraftMap(nextSettings));
         setMessage('');
+        onSavedRef.current?.(nextSettings);
       })
       .catch(err => {
         if (!disposed) {
@@ -74,8 +110,10 @@ export const HotkeySettingsDialog: React.FC<HotkeySettingsDialogProps> = ({ onCl
       });
     return () => {
       disposed = true;
+      activeRecordersRef.current.clear();
+      syncRecordingPause(false);
     };
-  }, []);
+  }, [syncRecordingPause]);
 
   const changedActions = React.useMemo(() => {
     if (!settings) return [] as HotkeyBinding[];
@@ -177,7 +215,28 @@ export const HotkeySettingsDialog: React.FC<HotkeySettingsDialogProps> = ({ onCl
     setSettings(result.settings);
     setDrafts(toDraftMap(result.settings));
     setMessage(result.message || (result.success ? '快捷键已生效，无需重启' : '快捷键保存失败'));
-    if (result.success) onSaved?.(result.settings);
+    onSavedRef.current?.(result.settings);
+  };
+
+  const handleRetryConflicts = async () => {
+    setIsSaving(true);
+    setMessage('');
+    try {
+      const nextSettings = await nativeClient.hotkeys.retryConflicts();
+      setSettings(nextSettings);
+      setDrafts(toDraftMap(nextSettings));
+      onSavedRef.current?.(nextSettings);
+      const remaining = nextSettings.bindings.filter(b => b.status === 'conflict').length;
+      setMessage(
+        remaining === 0
+          ? '已完成检测，所有已启用快捷键均已正常生效'
+          : `仍有 ${remaining} 项快捷键被系统或其他软件占用`
+      );
+    } catch (err) {
+      setMessage(`重新检测失败: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleSave = async () => {
@@ -291,6 +350,9 @@ export const HotkeySettingsDialog: React.FC<HotkeySettingsDialogProps> = ({ onCl
                       value={draft.accelerator}
                       displayValue={validation?.displayAccelerator || draft.displayAccelerator}
                       disabled={isSaving}
+                      onRecordingChange={recording =>
+                        handleRecorderStateChange(binding.action, recording)
+                      }
                       onChange={nextValue => {
                         setDrafts(prev => ({
                           ...prev,
@@ -341,16 +403,28 @@ export const HotkeySettingsDialog: React.FC<HotkeySettingsDialogProps> = ({ onCl
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between border-t border-slate-200 bg-white px-5 py-4">
-          <button
-            type="button"
-            disabled={isSaving || isLoading}
-            onClick={handleReset}
-            className="flex items-center gap-1.5 rounded-md px-3 py-2 text-[12px] text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <RotateCcw size={13} />
-            恢复默认
-          </button>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-4">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isSaving || isLoading}
+              onClick={handleReset}
+              className="flex items-center gap-1.5 rounded-md px-3 py-2 text-[12px] text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RotateCcw size={13} />
+              恢复默认
+            </button>
+            <button
+              type="button"
+              disabled={isSaving || isLoading}
+              onClick={handleRetryConflicts}
+              className="flex items-center gap-1 rounded-md px-2.5 py-2 text-[12px] text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+              title="重新尝试注册当前处于冲突或未激活状态的全局快捷键"
+            >
+              <RefreshCw size={12} />
+              重新检测
+            </button>
+          </div>
           <div className="flex gap-2">
             <button
               type="button"

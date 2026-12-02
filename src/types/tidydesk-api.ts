@@ -28,7 +28,12 @@ export interface ResidentSettingsUpdate {
 }
 
 export type HotkeyAction =
+  | 'start_snip'
+  | 'snip_auto_copy'
+  | 'custom_snip'
   | 'paste_pending_sticker'
+  | 'toggle_all_stickers_visibility'
+  | 'switch_sticker_group'
   | 'toggle_quick_capture'
   | 'new_sticky_note';
 
@@ -87,7 +92,7 @@ export interface SnipRect {
   height: number;
 }
 
-export type SnipTargetKind = 'standard' | 'todo_card';
+export type SnipTargetKind = 'standard' | 'auto_copy' | 'custom_repeat' | 'todo_card';
 
 export type SnipOutputAction =
   | 'default'
@@ -136,6 +141,7 @@ export interface SnipBackgroundImageResult {
   imagePath?: string | null;
   imageUrl?: string | null;
   targetKind?: SnipTargetKind;
+  initialRect?: SnipRect | null;
   monitor?: SnipMonitorMeta | null;
   snapRects?: SnipSnapRect[];
   error?: string;

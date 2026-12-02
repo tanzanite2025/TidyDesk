@@ -5,6 +5,7 @@ interface HotkeyRecorderInputProps {
   displayValue?: string | null;
   disabled?: boolean;
   onChange: (value: string | null) => void;
+  onRecordingChange?: (recording: boolean) => void;
 }
 
 function mainKeyFromEvent(event: React.KeyboardEvent<HTMLButtonElement>): string | null {
@@ -32,27 +33,49 @@ export const HotkeyRecorderInput: React.FC<HotkeyRecorderInputProps> = ({
   value,
   displayValue,
   disabled = false,
-  onChange
+  onChange,
+  onRecordingChange
 }) => {
   const [isRecording, setIsRecording] = React.useState(false);
+  const onRecordingChangeRef = React.useRef(onRecordingChange);
+  onRecordingChangeRef.current = onRecordingChange;
+  const isRecordingRef = React.useRef(isRecording);
+  isRecordingRef.current = isRecording;
+
+  const updateRecordingState = React.useCallback((next: boolean) => {
+    setIsRecording(next);
+    if (isRecordingRef.current !== next) {
+      isRecordingRef.current = next;
+      onRecordingChangeRef.current?.(next);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (isRecordingRef.current) {
+        isRecordingRef.current = false;
+        onRecordingChangeRef.current?.(false);
+      }
+    };
+  }, []);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (!isRecording || disabled) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'Escape') {
-      setIsRecording(false);
+      updateRecordingState(false);
       return;
     }
     if (event.key === 'Backspace' || event.key === 'Delete') {
       onChange(null);
-      setIsRecording(false);
+      updateRecordingState(false);
       return;
     }
     const nextValue = hotkeyFromEvent(event);
     if (nextValue) {
       onChange(nextValue);
-      setIsRecording(false);
+      updateRecordingState(false);
     }
   };
 
@@ -61,7 +84,8 @@ export const HotkeyRecorderInput: React.FC<HotkeyRecorderInputProps> = ({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setIsRecording(true)}
+        onClick={() => updateRecordingState(true)}
+        onBlur={() => updateRecordingState(false)}
         onKeyDown={handleKeyDown}
         className={`min-w-40 rounded-lg border px-3 py-2 text-left text-[12px] transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
           isRecording
@@ -69,7 +93,7 @@ export const HotkeyRecorderInput: React.FC<HotkeyRecorderInputProps> = ({
             : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300'
         }`}
       >
-        {isRecording ? '请按新的组合键' : displayValue || value || '未设置'}
+        {isRecording ? '请按快捷键 (如 F1 或 Ctrl+F1)' : displayValue || value || '未设置'}
       </button>
       <button
         type="button"

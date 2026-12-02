@@ -61,7 +61,7 @@ mod win32_impl {
     use image::imageops::FilterType;
     use image::RgbaImage;
     use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::path::Path;
     use std::ptr::{copy_nonoverlapping, null_mut};
     use std::sync::mpsc::{self, Receiver, Sender};
@@ -79,15 +79,16 @@ mod win32_impl {
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
         DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, LoadCursorW, PostMessageW,
-        RegisterClassExW, SetForegroundWindow, SetWindowPos, TrackPopupMenu, TranslateMessage,
-        UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-        HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_MESSAGE, HWND_NOTOPMOST,
-        HWND_TOPMOST, IDC_ARROW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MINMAXINFO,
-        MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, TPM_LEFTALIGN, TPM_NONOTIFY,
-        TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN, ULW_ALPHA, WM_APP, WM_CONTEXTMENU,
-        WM_DESTROY, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-        WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SIZE, WNDCLASSEXW,
-        WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        RegisterClassExW, SetForegroundWindow, SetWindowPos, ShowWindow, TrackPopupMenu,
+        TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTBOTTOM, HTBOTTOMLEFT,
+        HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_MESSAGE,
+        HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+        MINMAXINFO, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+        SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+        TPM_TOPALIGN, ULW_ALPHA, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_EXITSIZEMOVE,
+        WM_GETMINMAXINFO, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
+        WM_NULL, WM_RBUTTONUP, WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
     };
 
     const WM_APP_PROCESS_COMMANDS: u32 = WM_APP + 1;
@@ -98,6 +99,7 @@ mod win32_impl {
     const IDM_COPY_IMAGE: usize = 1002;
     const IDM_SAVE_AS: usize = 1003;
     const IDM_CLOSE_STICKER: usize = 1004;
+    const IDM_MOVE_NEXT_GROUP: usize = 1005;
 
     enum StickerUiCommand {
         Ensure {
@@ -110,6 +112,10 @@ mod win32_impl {
         },
         Close {
             sticker_id: String,
+        },
+        SyncVisibility {
+            app: Box<AppHandle>,
+            visible_stickers: Vec<StickerRecord>,
         },
     }
 
@@ -216,6 +222,24 @@ mod win32_impl {
         let _ = rt.tx.send(StickerUiCommand::Close {
             sticker_id: sticker_id.to_string(),
         });
+        post_wake(rt.anchor_hwnd_raw);
+        Ok(())
+    }
+
+    pub fn sync_native_stickers_visibility(
+        app: &AppHandle,
+        visible_stickers: &[StickerRecord],
+    ) -> Result<(), String> {
+        if visible_stickers.is_empty() && RUNTIME.get().is_none() {
+            return Ok(());
+        }
+        let rt = runtime()?;
+        rt.tx
+            .send(StickerUiCommand::SyncVisibility {
+                app: Box::new(app.clone()),
+                visible_stickers: visible_stickers.to_vec(),
+            })
+            .map_err(|_| "native sticker UI loop disconnected".to_string())?;
         post_wake(rt.anchor_hwnd_raw);
         Ok(())
     }
@@ -329,6 +353,76 @@ mod win32_impl {
                 StickerUiCommand::Close { sticker_id } => {
                     apply_close_command(&sticker_id);
                 }
+                StickerUiCommand::SyncVisibility {
+                    app,
+                    visible_stickers,
+                } => {
+                    apply_sync_visibility_command(*app, visible_stickers, class_name, hinstance);
+                }
+            }
+        }
+    }
+
+    fn apply_sync_visibility_command(
+        app: AppHandle,
+        visible_stickers: Vec<StickerRecord>,
+        class_name: PCWSTR,
+        hinstance: windows::Win32::Foundation::HINSTANCE,
+    ) {
+        let visible_ids: HashSet<String> = visible_stickers
+            .iter()
+            .map(|sticker| sticker.id.clone())
+            .collect();
+
+        let (to_hide, existing_visible): (Vec<HWND>, Vec<(HWND, bool)>) =
+            THREAD_STATE.with(|state| {
+                let state = state.borrow();
+                let mut hide = Vec::new();
+                let mut show = Vec::new();
+                for (id, entry) in &state.by_id {
+                    if visible_ids.contains(id) {
+                        show.push((entry.hwnd, entry.always_on_top));
+                    } else {
+                        hide.push(entry.hwnd);
+                    }
+                }
+                (hide, show)
+            });
+
+        unsafe {
+            for hwnd in to_hide {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            for (hwnd, always_on_top) in existing_visible {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let insert_after = if always_on_top {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                };
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(insert_after),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+
+        let missing_visible: Vec<StickerRecord> = THREAD_STATE.with(|state| {
+            let state = state.borrow();
+            visible_stickers
+                .into_iter()
+                .filter(|sticker| !state.by_id.contains_key(&sticker.id))
+                .collect()
+        });
+
+        for sticker in missing_visible {
+            if let Err(err) = apply_ensure_command(app.clone(), sticker, class_name, hinstance) {
+                eprintln!("[TIDYDESK] Failed to materialize sticker during sync: {err}");
             }
         }
     }
@@ -644,6 +738,7 @@ mod win32_impl {
             let _ = AppendMenuW(menu, pin_flag, IDM_TOGGLE_PIN, w!("置顶贴纸"));
             let _ = AppendMenuW(menu, MF_STRING, IDM_COPY_IMAGE, w!("复制图片"));
             let _ = AppendMenuW(menu, MF_STRING, IDM_SAVE_AS, w!("另存为..."));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_MOVE_NEXT_GROUP, w!("移至另一贴图组"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, IDM_CLOSE_STICKER, w!("关闭贴纸"));
 
@@ -688,6 +783,32 @@ mod win32_impl {
                         {
                             eprintln!("[TIDYDESK] Failed to save sticker {sticker_id}: {err}");
                             crate::stickers::notify_sticker_message(&app, "保存贴纸失败", &err);
+                        }
+                    });
+                }
+                IDM_MOVE_NEXT_GROUP => {
+                    thread::spawn(move || {
+                        match crate::stickers::commands::move_sticker_to_next_group_by_id(
+                            &app,
+                            &sticker_id,
+                        ) {
+                            Ok(group_name) => {
+                                crate::stickers::notify_sticker_message(
+                                    &app,
+                                    "贴纸已移动分组",
+                                    &format!("已移至「{group_name}」"),
+                                );
+                            }
+                            Err(err) => {
+                                eprintln!(
+                                    "[TIDYDESK] Failed to move sticker {sticker_id} group: {err}"
+                                );
+                                crate::stickers::notify_sticker_message(
+                                    &app,
+                                    "移动贴纸分组失败",
+                                    &err,
+                                );
+                            }
                         }
                     });
                 }
@@ -869,7 +990,10 @@ mod win32_impl {
 }
 
 #[cfg(target_os = "windows")]
-pub use win32_impl::{close_native_sticker, ensure_native_sticker, update_native_sticker_pin};
+pub use win32_impl::{
+    close_native_sticker, ensure_native_sticker, sync_native_stickers_visibility,
+    update_native_sticker_pin,
+};
 
 #[cfg(not(target_os = "windows"))]
 pub fn ensure_native_sticker(_app: &AppHandle, _sticker: &StickerRecord) -> Result<(), String> {
@@ -883,6 +1007,14 @@ pub fn update_native_sticker_pin(_sticker_id: &str, _always_on_top: bool) -> Res
 
 #[cfg(not(target_os = "windows"))]
 pub fn close_native_sticker(_sticker_id: &str) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn sync_native_stickers_visibility(
+    _app: &AppHandle,
+    _visible_stickers: &[StickerRecord],
+) -> Result<(), String> {
     Ok(())
 }
 

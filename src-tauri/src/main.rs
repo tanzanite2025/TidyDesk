@@ -52,7 +52,8 @@ use commands::tests::{
 };
 use commands::windows::{windows_control, windows_get_shell_state};
 use hotkeys::{
-    hotkeys_get_settings, hotkeys_reset_defaults, hotkeys_update_binding, hotkeys_validate_binding,
+    hotkeys_get_settings, hotkeys_reset_defaults, hotkeys_retry_conflicts,
+    hotkeys_set_recording_pause, hotkeys_update_binding, hotkeys_validate_binding,
     HotkeyRuntimeState,
 };
 use quick_notes::{
@@ -186,6 +187,8 @@ macro_rules! tidydesk_generate_handler {
             hotkeys_validate_binding,
             hotkeys_update_binding,
             hotkeys_reset_defaults,
+            hotkeys_retry_conflicts,
+            hotkeys_set_recording_pause,
             open_todo_window,
             close_todo_window,
             backup_list_snapshots,
@@ -284,6 +287,8 @@ macro_rules! tidydesk_generate_handler {
             hotkeys_validate_binding,
             hotkeys_update_binding,
             hotkeys_reset_defaults,
+            hotkeys_retry_conflicts,
+            hotkeys_set_recording_pause,
             open_todo_window,
             close_todo_window,
             backup_list_snapshots,

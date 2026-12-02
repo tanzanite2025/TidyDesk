@@ -2,7 +2,10 @@ use super::monitor::{
     active_monitor, initial_sticker_bounds, normalize_rect, snip_open_monitor, MonitorSnapshot,
     SnipRectPayload,
 };
-use super::output::{copy_png_bytes_to_clipboard, save_png_bytes_with_dialog, validate_png_bytes};
+use super::output::{
+    copy_png_bytes_to_clipboard, read_clipboard_image_png, save_png_bytes_with_dialog,
+    validate_png_bytes,
+};
 use super::screen_gdi::{capture_monitor_region_png, encode_rgba_png_fast};
 use super::SNIP_WINDOW_LABEL;
 use crate::stickers::{
@@ -30,6 +33,8 @@ pub struct PendingSticker {
 pub enum SnipTarget {
     #[default]
     Sticker,
+    StickerAutoCopy,
+    StickerCustom,
     TodoCard {
         card_id: String,
         subtask_id: Option<String>,
@@ -85,10 +90,11 @@ pub struct SnipCaptureState {
     pub frozen_monitor: Mutex<Option<MonitorSnapshot>>,
     pub frozen_image_error: Mutex<Option<String>>,
     pub pending_sticker: Mutex<Option<PendingSticker>>,
+    pub last_snip_rect: Mutex<Option<SnipRectPayload>>,
     pub snip_target: Mutex<SnipTarget>,
 }
 
-fn pending_sticker_path(app: &AppHandle) -> Result<PathBuf, String> {
+fn snip_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_cache_dir()
@@ -96,7 +102,47 @@ fn pending_sticker_path(app: &AppHandle) -> Result<PathBuf, String> {
         .join("snip");
     fs::create_dir_all(&dir)
         .map_err(|err| format!("failed to create pending sticker cache dir: {err}"))?;
-    Ok(dir.join("pending-sticker.png"))
+    Ok(dir)
+}
+
+fn pending_sticker_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(snip_cache_dir(app)?.join("pending-sticker.png"))
+}
+
+fn last_snip_rect_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(snip_cache_dir(app)?.join("last-rect.json"))
+}
+
+fn load_last_snip_rect(app: &AppHandle) -> Option<SnipRectPayload> {
+    let state = app.state::<SnipCaptureState>();
+    if let Ok(guard) = state.last_snip_rect.lock() {
+        if let Some(rect) = guard.as_ref() {
+            return Some(rect.clone());
+        }
+    }
+    let path = last_snip_rect_path(app).ok()?;
+    let raw = fs::read_to_string(path).ok()?;
+    let parsed = serde_json::from_str::<SnipRectPayload>(&raw).ok()?;
+    if parsed.width <= 0.0 || parsed.height <= 0.0 {
+        return None;
+    }
+    if let Ok(mut guard) = state.last_snip_rect.lock() {
+        *guard = Some(parsed.clone());
+    }
+    Some(parsed)
+}
+
+fn save_last_snip_rect(app: &AppHandle, rect: &SnipRectPayload) {
+    let state = app.state::<SnipCaptureState>();
+    if let Ok(mut guard) = state.last_snip_rect.lock() {
+        *guard = Some(rect.clone());
+    }
+    if let Ok(path) = last_snip_rect_path(app) {
+        if let Err(err) = crate::persistence::atomic_write_json_fast(&path, rect, "last snip rect")
+        {
+            eprintln!("[TIDYDESK] Failed to persist last snip rect: {err}");
+        }
+    }
 }
 
 pub fn clear_pending_sticker_cache(app: &AppHandle) {
@@ -120,13 +166,21 @@ pub fn open_snip_window(app: &AppHandle) -> Result<(), String> {
     open_snip_window_with_target(app, SnipTarget::Sticker)
 }
 
+pub fn open_snip_window_auto_copy(app: &AppHandle) -> Result<(), String> {
+    open_snip_window_with_target(app, SnipTarget::StickerAutoCopy)
+}
+
+pub fn open_snip_window_custom(app: &AppHandle) -> Result<(), String> {
+    open_snip_window_with_target(app, SnipTarget::StickerCustom)
+}
+
 pub fn open_snip_window_for_todo_card(
     app: &AppHandle,
     card_id: String,
     subtask_id: Option<String>,
 ) -> Result<(), String> {
-    if is_snip_capture_in_flight(app) {
-        return Err("截屏正在进行中，请先完成或取消当前截屏".to_string());
+    if is_snip_session_busy(app) {
+        return Err("截屏正在进行中，请先完成或按 Esc 取消当前截屏".to_string());
     }
     crate::tool_windows::hide_todo_window_for_snip(app)?;
     std::thread::sleep(Duration::from_millis(50));
@@ -149,11 +203,11 @@ pub fn open_snip_window_for_todo_card(
 }
 
 fn open_snip_window_with_target(app: &AppHandle, target: SnipTarget) -> Result<(), String> {
-    if is_snip_capture_in_flight(app) {
-        return Err("A screenshot capture is already in progress".to_string());
+    if is_snip_session_busy(app) {
+        return Err("截屏选区或导出正在进行中，请先完成或按 Esc 取消".to_string());
     }
 
-    let is_sticker_target = matches!(target, SnipTarget::Sticker);
+    let is_sticker_target = !matches!(target, SnipTarget::TodoCard { .. });
     let monitor = snip_open_monitor(app)?;
     if is_sticker_target {
         crate::shell::hide_shell_windows_for_snip(app)?;
@@ -219,7 +273,7 @@ fn open_snip_window_with_target(app: &AppHandle, target: SnipTarget) -> Result<(
         state.snip_session_active.store(false, Ordering::Release);
         let recovered_target = take_snip_target(app);
         let _ = clear_frozen_background(app);
-        if is_sticker_target || matches!(recovered_target, SnipTarget::Sticker) {
+        if is_sticker_target || !matches!(recovered_target, SnipTarget::TodoCard { .. }) {
             let _ = crate::shell::recover_shell_windows(app);
         }
         return Err(err);
@@ -247,8 +301,15 @@ pub fn snip_get_background_image(window: WebviewWindow, app: AppHandle) -> Resul
             .map_err(|_| "failed to lock snip target".to_string())?;
         match &*guard {
             SnipTarget::TodoCard { .. } => "todo_card",
+            SnipTarget::StickerAutoCopy => "auto_copy",
+            SnipTarget::StickerCustom => "custom_repeat",
             SnipTarget::Sticker => "standard",
         }
+    };
+    let initial_rect = if target_kind == "custom_repeat" {
+        load_last_snip_rect(&app)
+    } else {
+        None
     };
     let monitor_json = {
         let guard = state
@@ -276,6 +337,7 @@ pub fn snip_get_background_image(window: WebviewWindow, app: AppHandle) -> Resul
             "sessionId": version,
             "imageUrl": image_url,
             "targetKind": target_kind,
+            "initialRect": initial_rect,
             "monitor": monitor_json,
             "snapRects": [],
         }))
@@ -289,6 +351,7 @@ pub fn snip_get_background_image(window: WebviewWindow, app: AppHandle) -> Resul
             "sessionId": Value::Null,
             "imageUrl": Value::Null,
             "targetKind": target_kind,
+            "initialRect": initial_rect,
             "monitor": monitor_json,
             "error": error.as_deref().unwrap_or("No screenshot background is available")
         }))
@@ -405,30 +468,54 @@ pub fn paste_pending_sticker(app: &AppHandle) -> Result<Option<String>, String> 
             .map_err(|_| "failed to lock pending sticker".to_string())?;
         pending.take()
     };
-    let Some(pending) = pending else {
-        notify_sticker_message(
-            app,
-            "没有待贴截图",
-            "先框选截图，再按设置中的贴图快捷键贴到桌面。",
-        );
-        return Ok(None);
-    };
 
-    let result = (|| {
-        let png = fs::read(&pending.image_path)
-            .map_err(|err| format!("failed to read pending sticker image: {err}"))?;
-        create_sticker_from_png(app, &png, pending.bounds.clone())
-    })();
+    if let Some(pending) = pending {
+        let result = (|| {
+            let png = fs::read(&pending.image_path)
+                .map_err(|err| format!("failed to read pending sticker image: {err}"))?;
+            create_sticker_from_png(app, &png, pending.bounds.clone())
+        })();
 
-    match result {
-        Ok(sticker_id) => {
-            remove_pending_file_if_current_slot_empty(app, &pending.image_path)?;
-            notify_sticker_message(app, "截图已贴到桌面", "最近一次截图已经生成桌面贴纸。");
+        return match result {
+            Ok(sticker_id) => {
+                remove_pending_file_if_current_slot_empty(app, &pending.image_path)?;
+                notify_sticker_message(app, "截图已贴到桌面", "最近一次截图已经生成桌面贴纸。");
+                Ok(Some(sticker_id))
+            }
+            Err(err) => {
+                restore_pending_sticker(app, pending)?;
+                Err(err)
+            }
+        };
+    }
+
+    match read_clipboard_image_png()? {
+        Some((png, img_width, img_height)) => {
+            ensure_storage(app)?;
+            let monitor = snip_open_monitor(app)?;
+            let scale = monitor.scale_factor.max(1.0);
+            let logical_w = (img_width as f64) / scale;
+            let logical_h = (img_height as f64) / scale;
+            let mon_logical_w = (monitor.width as f64) / scale;
+            let mon_logical_h = (monitor.height as f64) / scale;
+            let centered_rect = SnipRectPayload {
+                x: ((mon_logical_w - logical_w) / 2.0).max(0.0),
+                y: ((mon_logical_h - logical_h) / 2.0).max(0.0),
+                width: logical_w.max(16.0),
+                height: logical_h.max(16.0),
+            };
+            let bounds = initial_sticker_bounds(&monitor, &centered_rect);
+            let sticker_id = create_sticker_from_png(app, &png, bounds)?;
+            notify_sticker_message(app, "剪贴板图片已贴到桌面", "已从系统剪贴板生成桌面贴纸。");
             Ok(Some(sticker_id))
         }
-        Err(err) => {
-            restore_pending_sticker(app, pending)?;
-            Err(err)
+        None => {
+            notify_sticker_message(
+                app,
+                "没有可贴图片",
+                "请先框选截屏或复制任意图片，再按贴图快捷键贴到桌面。",
+            );
+            Ok(None)
         }
     }
 }
@@ -492,7 +579,8 @@ fn resolve_effective_action(
     match requested {
         SnipOutputAction::Default => match target {
             SnipTarget::TodoCard { .. } => SnipOutputAction::AttachTodo,
-            SnipTarget::Sticker => {
+            SnipTarget::StickerAutoCopy => SnipOutputAction::Copy,
+            SnipTarget::Sticker | SnipTarget::StickerCustom => {
                 if auto_stick_after_snip {
                     SnipOutputAction::PinSticker
                 } else {
@@ -561,6 +649,9 @@ fn capture_selection(
         height: payload.height,
     };
     let normalized = normalize_rect(rect_payload, &monitor)?;
+    if !matches!(target, SnipTarget::TodoCard { .. }) {
+        save_last_snip_rect(app, &normalized);
+    }
 
     let png = {
         let mut frozen = state
@@ -701,7 +792,7 @@ fn capture_selection(
             notify_sticker_message(
                 app,
                 "截图已保存为待贴",
-                "按 Ctrl+Alt+V 时才会把这张截图贴到桌面。",
+                "按设置的贴图快捷键（默认 F3）即可将这张截图贴到桌面。",
             );
             Ok(SnipCompleteResult {
                 action,
@@ -778,6 +869,12 @@ pub fn is_snip_capture_in_flight(app: &AppHandle) -> bool {
         .load(Ordering::Acquire)
 }
 
+pub fn is_snip_session_busy(app: &AppHandle) -> bool {
+    let state = app.state::<SnipCaptureState>();
+    state.capture_in_flight.load(Ordering::Acquire)
+        || state.snip_session_active.load(Ordering::Acquire)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,6 +904,22 @@ mod tests {
         assert_eq!(
             resolve_effective_action(SnipOutputAction::SaveAs, &SnipTarget::Sticker, false),
             SnipOutputAction::SaveAs
+        );
+        assert_eq!(
+            resolve_effective_action(
+                SnipOutputAction::Default,
+                &SnipTarget::StickerAutoCopy,
+                false
+            ),
+            SnipOutputAction::Copy
+        );
+        assert_eq!(
+            resolve_effective_action(SnipOutputAction::Default, &SnipTarget::StickerCustom, false),
+            SnipOutputAction::StashPending
+        );
+        assert_eq!(
+            resolve_effective_action(SnipOutputAction::Default, &SnipTarget::StickerCustom, true),
+            SnipOutputAction::PinSticker
         );
     }
 
