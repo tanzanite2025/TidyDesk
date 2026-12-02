@@ -856,8 +856,7 @@ pub async fn todos_archive_done_cards(app: AppHandle) -> Result<Value, String> {
 
             update_todo_cards_batch_in_db(&app, &index, &updated_cards)?;
             let mut outbox_batch = Vec::with_capacity(updated_cards.len());
-            for (card, (card_id, base_rev)) in updated_cards.iter().zip(base_revisions.into_iter())
-            {
+            for (card, (card_id, base_rev)) in updated_cards.iter().zip(base_revisions) {
                 let content = read_cached_card_content(&app, store, &card_id)?;
                 outbox_batch.push(OutboxBatchItem {
                     entity_kind: OutboxEntityKind::Card,
