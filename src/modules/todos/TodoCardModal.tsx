@@ -35,11 +35,13 @@ import type {
 } from '../../types/todo';
 import {
   evaluateDueDateBadge,
+  localHmTime,
   localIsoDate,
   normalizeDueDateInput,
   normalizeDueTimeInput,
   normalizeTodoRecurrence,
-  TODO_RECURRENCE_OPTIONS
+  TODO_RECURRENCE_OPTIONS,
+  validateScheduleWindow
 } from './dueAndAssignee';
 import { draftScopeFromSession, timestampNumber } from '../notes/utils';
 import {
@@ -62,6 +64,7 @@ import {
 import { TodoAttachmentsSection } from './TodoAttachmentsSection';
 import { TodoCameraModal } from './TodoCameraModal';
 import { clearCommentDraftCache, TodoCommentsSection } from './TodoCommentsSection';
+import { TodoDueDatePopover } from './TodoDueDatePopover';
 import { TodoSubtasksSection } from './TodoSubtasksSection';
 
 type EditorMode = 'write' | 'preview';
@@ -224,6 +227,12 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   const [title, setTitle] = useState('');
   const [columnId, setColumnId] = useState(defaultColumnId);
   const [priority, setPriority] = useState<TodoPriority>('normal');
+  const [startDate, setStartDate] = useState<string>(() =>
+    mode === 'create' ? localIsoDate(0) : ''
+  );
+  const [startTime, setStartTime] = useState<string>(() =>
+    mode === 'create' ? localHmTime() : ''
+  );
   const [dueDate, setDueDate] = useState<string>('');
   const [dueTime, setDueTime] = useState<string>('');
   const [recurrence, setRecurrence] = useState<TodoRecurrence>('none');
@@ -249,6 +258,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   const formSnapshotRef = useRef({
     columnId: defaultColumnId,
     priority: 'normal' as TodoPriority,
+    startDate: '',
+    startTime: '',
     dueDate: '',
     dueTime: '',
     recurrence: 'none' as TodoRecurrence,
@@ -260,6 +271,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   formSnapshotRef.current = {
     columnId,
     priority,
+    startDate,
+    startTime,
     dueDate,
     dueTime,
     recurrence,
@@ -285,6 +298,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
           content: nextContent,
           columnId: snap.columnId,
           priority: snap.priority,
+          startDate: snap.startDate,
+          startTime: snap.startTime,
           dueDate: snap.dueDate,
           dueTime: snap.dueTime,
           recurrence: snap.recurrence,
@@ -381,6 +396,13 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
               setContent(recoveredCreate.content);
               if (recoveredCreate.columnId) setColumnId(recoveredCreate.columnId);
               if (recoveredCreate.priority) setPriority(recoveredCreate.priority);
+              if (recoveredCreate.startDate !== undefined) {
+                setStartDate(recoveredCreate.startDate);
+                if (!recoveredCreate.startDate) setStartTime('');
+              }
+              if (recoveredCreate.startTime !== undefined && recoveredCreate.startDate !== '') {
+                setStartTime(recoveredCreate.startTime);
+              }
               if (recoveredCreate.dueDate !== undefined) setDueDate(recoveredCreate.dueDate);
               if (recoveredCreate.dueTime !== undefined) setDueTime(recoveredCreate.dueTime);
               if (recoveredCreate.recurrence) setRecurrence(recoveredCreate.recurrence);
@@ -462,6 +484,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     persistLocalCardDraft,
     priority,
     recurrence,
+    startDate,
+    startTime,
     subtasks,
     tags,
     title
@@ -495,6 +519,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
       setTitle(selectedCardSummary.title);
       setColumnId(selectedCardSummary.columnId);
       setPriority(normalizeTodoPriority(selectedCardSummary.priority));
+      setStartDate(normalizeDueDateInput(selectedCardSummary.startDate) ?? '');
+      setStartTime(normalizeDueTimeInput(selectedCardSummary.startTime) ?? '');
       setDueDate(normalizeDueDateInput(selectedCardSummary.dueDate) ?? '');
       setDueTime(normalizeDueTimeInput(selectedCardSummary.dueTime) ?? '');
       setRecurrence(normalizeTodoRecurrence(selectedCardSummary.recurrence));
@@ -552,6 +578,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         }
         setColumnId(detail.columnId);
         setPriority(normalizeTodoPriority(detail.priority));
+        setStartDate(normalizeDueDateInput(detail.startDate) ?? '');
+        setStartTime(normalizeDueTimeInput(detail.startTime) ?? '');
         setDueDate(normalizeDueDateInput(detail.dueDate) ?? '');
         setDueTime(normalizeDueTimeInput(detail.dueTime) ?? '');
         setRecurrence(normalizeTodoRecurrence(detail.recurrence));
@@ -712,29 +740,78 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     commitTags(tags.filter(item => item !== targetTag));
   };
 
-  const commitDueDate = (rawNext: string) => {
-    const clean = rawNext.trim() ? normalizeDueDateInput(rawNext) : null;
-    if (rawNext.trim() && !clean) return;
-    setDueDate(clean ?? '');
-    if (!clean) {
-      setDueTime('');
+  const commitScheduleField = (
+    patch: Partial<{ startDate: string; startTime: string; dueDate: string; dueTime: string }>
+  ) => {
+    const nextStartDate = patch.startDate !== undefined ? patch.startDate : startDate;
+    const nextStartTime =
+      patch.startTime !== undefined ? patch.startTime : nextStartDate ? startTime : '';
+    const nextDueDate = patch.dueDate !== undefined ? patch.dueDate : dueDate;
+    const nextDueTime =
+      patch.dueTime !== undefined ? patch.dueTime : nextDueDate ? dueTime : '';
+
+    const scheduleErr = validateScheduleWindow({
+      startDate: nextStartDate,
+      startTime: nextStartTime,
+      dueDate: nextDueDate,
+      dueTime: nextDueTime
+    });
+    if (scheduleErr) {
+      setModalNotice(scheduleErr);
+      return;
     }
+    setModalNotice(prev =>
+      prev && (prev.includes('开始') || prev.includes('截止')) ? null : prev
+    );
+
+    if (patch.startDate !== undefined) {
+      setStartDate(nextStartDate);
+      if (!nextStartDate) setStartTime('');
+    }
+    if (patch.startTime !== undefined) setStartTime(nextStartTime);
+    if (patch.dueDate !== undefined) {
+      setDueDate(nextDueDate);
+      if (!nextDueDate) setDueTime('');
+    }
+    if (patch.dueTime !== undefined) setDueTime(nextDueTime);
+
     if (mode === 'detail' && activeCard) {
       void updateCard({
         id: activeCard.id,
-        dueDate: clean ?? '',
-        ...(clean ? {} : { dueTime: '' })
+        ...(patch.startDate !== undefined
+          ? { startDate: nextStartDate, ...(nextStartDate ? {} : { startTime: '' }) }
+          : {}),
+        ...(patch.startTime !== undefined ? { startTime: nextStartTime } : {}),
+        ...(patch.dueDate !== undefined
+          ? { dueDate: nextDueDate, ...(nextDueDate ? {} : { dueTime: '' }) }
+          : {}),
+        ...(patch.dueTime !== undefined ? { dueTime: nextDueTime } : {})
       });
     }
+  };
+
+  const commitStartDate = (rawNext: string) => {
+    const clean = rawNext.trim() ? normalizeDueDateInput(rawNext) : null;
+    if (rawNext.trim() && !clean) return;
+    commitScheduleField({ startDate: clean ?? '' });
+  };
+
+  const commitStartTime = (rawTime: string) => {
+    const clean = rawTime.trim() ? normalizeDueTimeInput(rawTime) : null;
+    if (rawTime.trim() && !clean) return;
+    commitScheduleField({ startTime: clean ?? '' });
+  };
+
+  const commitDueDate = (rawNext: string) => {
+    const clean = rawNext.trim() ? normalizeDueDateInput(rawNext) : null;
+    if (rawNext.trim() && !clean) return;
+    commitScheduleField({ dueDate: clean ?? '' });
   };
 
   const commitDueTime = (rawTime: string) => {
     const clean = rawTime.trim() ? normalizeDueTimeInput(rawTime) : null;
     if (rawTime.trim() && !clean) return;
-    setDueTime(clean ?? '');
-    if (mode === 'detail' && activeCard) {
-      void updateCard({ id: activeCard.id, dueTime: clean ?? '' });
-    }
+    commitScheduleField({ dueTime: clean ?? '' });
   };
 
   const commitRecurrence = (rawNext: string) => {
@@ -761,6 +838,20 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
 
   const materializeCreateCard = async (): Promise<TodoCard | null> => {
     if (isSubmitting) return null;
+    const finalStartDate = normalizeDueDateInput(startDate);
+    const finalStartTime = finalStartDate ? normalizeDueTimeInput(startTime) : null;
+    const finalDueDate = normalizeDueDateInput(dueDate);
+    const finalDueTime = finalDueDate ? normalizeDueTimeInput(dueTime) : null;
+    const scheduleErr = validateScheduleWindow({
+      startDate: finalStartDate,
+      startTime: finalStartTime,
+      dueDate: finalDueDate,
+      dueTime: finalDueTime
+    });
+    if (scheduleErr) {
+      setModalNotice(scheduleErr);
+      return null;
+    }
     setIsSubmitting(true);
     setModalNotice(null);
     clearError();
@@ -770,13 +861,13 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         .map(item => item.trim())
         .filter(Boolean);
       const finalTags = normalizeTodoTags([...tags, ...pendingInlineTags]);
-      const finalDueDate = normalizeDueDateInput(dueDate);
-      const finalDueTime = finalDueDate ? normalizeDueTimeInput(dueTime) : null;
       const created = await createCard({
         title: title.trim() || '新待办',
         content,
         columnId,
         priority,
+        startDate: finalStartDate ?? '',
+        startTime: finalStartTime ?? '',
         dueDate: finalDueDate,
         dueTime: finalDueTime,
         recurrence,
@@ -1030,23 +1121,11 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         className="flex h-[94dvh] max-h-[920px] w-[96vw] max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:h-[88vh] sm:w-[90vw]"
       >
         {/* Top Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/75 px-5 py-3.5">
-          <div className="flex min-w-[200px] flex-1 items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/75 px-5 py-2.5">
+          <div className="flex items-center gap-2">
             <span className="shrink-0 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-700">
-              {mode === 'create' ? '新建任务' : `Rev ${activeCard?.revision ?? 1}`}
+              {mode === 'create' ? '新建任务' : `任务详情 · Rev ${activeCard?.revision ?? 1}`}
             </span>
-            <input
-              autoFocus
-              value={title}
-              onChange={event => {
-                const nextTitle = event.target.value;
-                setTitle(nextTitle);
-                if (mode === 'detail') setIsDirty(true);
-                persistLocalCardDraft(mode === 'detail' ? activeCard?.id ?? null : null, nextTitle, draftRef.current.content);
-              }}
-              placeholder="输入任务标题..."
-              className="min-w-0 flex-1 bg-transparent text-[15px] font-black text-slate-900 outline-none placeholder:text-slate-400"
-            />
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
@@ -1119,8 +1198,27 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
           </div>
         </div>
 
-        {/* Urgency & Tags Bar */}
-        <div className="space-y-2 border-b border-slate-200 bg-white px-5 py-2.5">
+        {/* Title, Urgency & Tags Bar */}
+        <div className="space-y-2 border-b border-slate-200 bg-white px-5 py-3">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <Edit3 size={10} />
+              标题
+            </span>
+            <input
+              autoFocus={mode === 'create'}
+              value={title}
+              onChange={event => {
+                const nextTitle = event.target.value;
+                setTitle(nextTitle);
+                if (mode === 'detail') setIsDirty(true);
+                persistLocalCardDraft(mode === 'detail' ? activeCard?.id ?? null : null, nextTitle, draftRef.current.content);
+              }}
+              placeholder="输入任务标题..."
+              className="min-w-0 flex-1 rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-1.5 text-[14px] font-bold text-slate-900 outline-none transition-all placeholder:font-normal placeholder:text-slate-400 hover:border-slate-300 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100"
+            />
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -1228,30 +1326,106 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <span className="mr-0.5 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <Calendar size={10} />
+                开始
+              </span>
+              <TodoDueDatePopover
+                value={startDate}
+                onChange={commitStartDate}
+                maxDate={dueDate || undefined}
+                rangeStart={startDate}
+                rangeEnd={dueDate}
+                placeholder="开始日期"
+                testId="start-date-trigger"
+              />
+              {startDate ? (
+                <>
+                  <label className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-600 focus-within:border-sky-400 focus-within:bg-white">
+                    <Clock size={10} className="text-slate-400" />
+                    <input
+                      type="time"
+                      value={startTime}
+                      onChange={event => commitStartTime(event.target.value)}
+                      className="bg-transparent text-[10px] font-medium text-slate-700 outline-none"
+                      title="开始时间（精确到分钟）"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => commitStartDate('')}
+                    className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    title="清除开始日期与时间"
+                  >
+                    <X size={11} />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitScheduleField({
+                      startDate: localIsoDate(0),
+                      startTime: localHmTime()
+                    })
+                  }
+                  disabled={Boolean(dueDate && localIsoDate(0) > dueDate)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 transition-colors hover:bg-sky-50 hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  title="填充当前本地日期与时间作为开始时间"
+                >
+                  此刻开始
+                </button>
+              )}
+
+              <span className="mx-0.5 text-[11px] font-bold text-slate-300">→</span>
+
+              <span className="mr-0.5 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 <Calendar size={10} />
                 截止
               </span>
-              <input
-                type="date"
+              <TodoDueDatePopover
                 value={dueDate}
-                onChange={event => commitDueDate(event.target.value)}
-                className="h-6 rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[10px] font-medium text-slate-700 outline-none focus:border-sky-400 focus:bg-white"
+                onChange={commitDueDate}
+                minDate={startDate || undefined}
+                rangeStart={startDate}
+                rangeEnd={dueDate}
+                placeholder="截止日期"
+                testId="due-date-trigger"
               />
-              <button
-                type="button"
-                onClick={() => commitDueDate(localIsoDate(0))}
-                className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-sky-50 hover:text-sky-700"
-              >
-                今天
-              </button>
-              <button
-                type="button"
-                onClick={() => commitDueDate(localIsoDate(1))}
-                className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-sky-50 hover:text-sky-700"
-              >
-                明天
-              </button>
+              {(() => {
+                const todayIso = localIsoDate(0);
+                const tomorrowIso = localIsoDate(1);
+                const todayDisabled = Boolean(startDate && todayIso < startDate);
+                const tomorrowDisabled = Boolean(startDate && tomorrowIso < startDate);
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={todayDisabled}
+                      onClick={() => commitDueDate(todayIso)}
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        dueDate === todayIso
+                          ? 'border-sky-400 bg-sky-50 text-sky-700'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-sky-50 hover:text-sky-700'
+                      }`}
+                    >
+                      今天
+                    </button>
+                    <button
+                      type="button"
+                      disabled={tomorrowDisabled}
+                      onClick={() => commitDueDate(tomorrowIso)}
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        dueDate === tomorrowIso
+                          ? 'border-sky-400 bg-sky-50 text-sky-700'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-sky-50 hover:text-sky-700'
+                      }`}
+                    >
+                      明天
+                    </button>
+                  </>
+                );
+              })()}
               {dueDate && (
                 <>
                   <label className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-600 focus-within:border-sky-400 focus-within:bg-white">

@@ -11,6 +11,7 @@ const {
   selectInstallerArtifact
 } = require('./generate-tauri-latest-json.cjs');
 const { computeAndroidVersionCode, updateGradleVersion } = require('./sync-mobile-android.cjs');
+const { stageSyncServerBundle } = require('./package-sync-server.cjs');
 const { stageWindowsReleaseBundle, verifyPublishedBundleDirs } = require('./verify-release-bundle.cjs');
 
 test('selectInstallerArtifact matches exact version and rejects stale leftovers', () => {
@@ -212,6 +213,69 @@ test('stageWindowsReleaseBundle & verifyPublishedBundleDirs enforce full cross-a
     assert.match(workflowText, /path: release-windows\/\*/);
     assert.match(workflowText, /--verify-publish release-bundle\/windows release-bundle\/android/);
     assert.match(workflowText, /fail_on_unmatched_files: true/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('server stage bundle, Dockerfile, compose, and release.yml maintain single-source container contract', () => {
+  const projectRoot = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+    '..'
+  );
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tidydesk-server-stage-'));
+  try {
+    const fakeDist = fs.existsSync(path.join(projectRoot, 'dist', 'index.html'));
+    assert.equal(fakeDist, true, 'dist/index.html must exist after web build');
+
+    const staged = stageSyncServerBundle({
+      projectRoot,
+      outRoot: tmpRoot,
+      stagingDir: path.join(tmpRoot, 'tidydesk-sync-server'),
+      rebuild: false
+    });
+
+    for (const rel of [
+      'src/index.mjs',
+      'src/cli.mjs',
+      'src/migrate.mjs',
+      'src/healthcheck.mjs',
+      'sql/schema.sql',
+      'dist/index.html',
+      'Dockerfile',
+      'docker-compose.yml',
+      'README.md',
+      'package.json',
+      'start.sh',
+      'start.bat'
+    ]) {
+      assert.equal(
+        fs.existsSync(path.join(staged.stagingDir, rel)),
+        true,
+        `staged server bundle missing ${rel}`
+      );
+    }
+
+    const dockerfile = fs.readFileSync(path.join(projectRoot, 'server', 'Dockerfile'), 'utf8');
+    assert.match(dockerfile, /FROM node:22-alpine/);
+    assert.match(dockerfile, /TIDYDESK_DATA_DIR=\/data\/sync/);
+    assert.match(dockerfile, /USER node/);
+    assert.match(dockerfile, /HEALTHCHECK[\s\S]*src\/healthcheck\.mjs/);
+    assert.match(dockerfile, /ENTRYPOINT \["node", "src\/index\.mjs"\]/);
+
+    const compose = fs.readFileSync(path.join(projectRoot, 'server', 'docker-compose.yml'), 'utf8');
+    assert.match(compose, /ghcr\.io\/tanzanite2025\/tidydesk-sync/);
+    assert.doesNotMatch(compose, /\.\/:\/app/);
+    assert.doesNotMatch(compose, /\.\/sql\/schema\.sql:\/docker-entrypoint-initdb\.d/);
+
+    const workflowText = fs.readFileSync(
+      path.join(projectRoot, '.github', 'workflows', 'release.yml'),
+      'utf8'
+    );
+    assert.match(workflowText, /packages:\s*write/);
+    assert.match(workflowText, /platforms:\s*linux\/amd64,linux\/arm64/);
+    assert.match(workflowText, /npm run server:stage/);
+    assert.match(workflowText, /needs:\s*\[windows,\s*android,\s*container\]/);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

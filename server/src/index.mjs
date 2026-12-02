@@ -1,13 +1,18 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { createAuthService, canWriteWorkspace } from './auth.mjs';
-import { sanitizeWorkspaceId } from './fs_utils.mjs';
+import {
+  resolveDefaultDataDir,
+  resolveDefaultWebDistDir,
+  resolveServerPackageDir,
+  sanitizeWorkspaceId
+} from './fs_utils.mjs';
 import { createServerStorage } from './storage_factory.mjs';
 import { resolveBlobContentType } from './storage_shared.mjs';
 
-const SERVER_PACKAGE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SERVER_PACKAGE_DIR = resolveServerPackageDir(import.meta.url);
 
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_BLOB_BYTES = 25 * 1024 * 1024;
@@ -23,32 +28,6 @@ const MIME_BY_EXT = {
   '.png': 'image/png',
   '.ico': 'image/x-icon'
 };
-
-function resolveDefaultWebDistDir() {
-  const candidates = [
-    process.env.TIDYDESK_WEB_DIST_DIR,
-    path.join(SERVER_PACKAGE_DIR, 'dist'),
-    path.resolve(process.cwd(), 'dist'),
-    path.resolve(SERVER_PACKAGE_DIR, '..', 'dist')
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    const resolved = path.resolve(candidate);
-    if (fs.existsSync(path.join(resolved, 'index.html'))) {
-      return resolved;
-    }
-  }
-  return path.resolve(process.cwd(), 'dist');
-}
-
-function resolveDefaultDataDir() {
-  if (process.env.TIDYDESK_DATA_DIR) {
-    return path.resolve(process.env.TIDYDESK_DATA_DIR);
-  }
-  if (fs.existsSync(path.join(process.cwd(), 'server', 'src'))) {
-    return path.resolve(process.cwd(), 'server', 'data');
-  }
-  return path.join(SERVER_PACKAGE_DIR, 'data');
-}
 
 function resolveServerAppVersion() {
   const candidates = [
@@ -153,8 +132,8 @@ function tryServeStaticWeb(webDistDir, pathname, res) {
 }
 
 export function createSyncServer({
-  dataDir = resolveDefaultDataDir(),
-  webDistDir = resolveDefaultWebDistDir(),
+  dataDir = resolveDefaultDataDir(SERVER_PACKAGE_DIR),
+  webDistDir = resolveDefaultWebDistDir(SERVER_PACKAGE_DIR),
   tokensMap = null,
   allowAnyDevToken = process.env.NODE_ENV !== 'production',
   storeDriver = undefined,
@@ -574,6 +553,16 @@ export function createSyncServer({
     }
   });
 
+  let closeStoragePromise = null;
+  function closeStorageOnce() {
+    if (!closeStoragePromise) {
+      closeStoragePromise = Promise.resolve(storage.close()).catch(err => {
+        console.error('[TIDYDESK-SYNC] Failed closing storage:', err);
+      });
+    }
+    return closeStoragePromise;
+  }
+
   server.on('close', () => {
     clearInterval(heartbeatTimer);
     for (const set of sseSubscribers.values()) {
@@ -583,12 +572,62 @@ export function createSyncServer({
       set.clear();
     }
     sseSubscribers.clear();
-    Promise.resolve(storage.close()).catch(err => {
-      console.error('[TIDYDESK-SYNC] Failed closing storage:', err);
-    });
+    void closeStorageOnce();
   });
 
-  return { server, store, users: userRegistry, driver: storage.driver, blobMode: storage.blobMode };
+  return {
+    server,
+    store,
+    users: userRegistry,
+    driver: storage.driver,
+    blobMode: storage.blobMode,
+    closeStorage: closeStorageOnce
+  };
+}
+
+/**
+ * Register idempotent SIGTERM/SIGINT graceful shutdown so container orchestration stops
+ * without dropping active SQLite WAL checkpoints or leaving SSE clients dangling.
+ */
+export function installGracefulShutdown(
+  server,
+  { closeStorage = null, timeoutMs = 8000, onExit = code => process.exit(code) } = {}
+) {
+  let shuttingDown = false;
+  const shutdown = signal => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[TIDYDESK-SYNC] Received ${signal}, shutting down gracefully...`);
+    const forceTimer = setTimeout(() => {
+      console.error(`[TIDYDESK-SYNC] Graceful shutdown timed out after ${timeoutMs}ms`);
+      onExit(1);
+    }, timeoutMs);
+    forceTimer.unref?.();
+
+    server.close(err => {
+      if (err) {
+        console.error('[TIDYDESK-SYNC] Error while closing HTTP server:', err);
+      }
+      Promise.resolve(closeStorage ? closeStorage() : undefined).finally(() => {
+        clearTimeout(forceTimer);
+        onExit(err ? 1 : 0);
+      });
+    });
+    server.closeAllConnections?.();
+  };
+
+  const handleSigterm = () => shutdown('SIGTERM');
+  const handleSigint = () => shutdown('SIGINT');
+  process.on('SIGTERM', handleSigterm);
+  process.on('SIGINT', handleSigint);
+
+  return {
+    trigger: shutdown,
+    detach: () => {
+      process.off('SIGTERM', handleSigterm);
+      process.off('SIGINT', handleSigint);
+    }
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -598,10 +637,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const tokensMap = process.env.TIDYDESK_SYNC_TOKENS
     ? JSON.parse(process.env.TIDYDESK_SYNC_TOKENS)
     : null;
-  const { server } = createSyncServer({
-    dataDir: resolveDefaultDataDir(),
+  const { server, closeStorage } = createSyncServer({
+    dataDir: resolveDefaultDataDir(SERVER_PACKAGE_DIR),
     tokensMap
   });
+  installGracefulShutdown(server, { closeStorage });
   server.listen(port, host, () => {
     const addr = server.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : port;

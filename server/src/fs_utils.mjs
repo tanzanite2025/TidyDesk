@@ -1,5 +1,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export function resolveServerPackageDir(importMetaUrl) {
+  return path.resolve(path.dirname(fileURLToPath(importMetaUrl)), '..');
+}
+
+export function resolveDefaultDataDir(
+  packageDir,
+  cwd = process.cwd(),
+  env = process.env
+) {
+  if (env.TIDYDESK_DATA_DIR && String(env.TIDYDESK_DATA_DIR).trim()) {
+    return path.resolve(String(env.TIDYDESK_DATA_DIR).trim());
+  }
+  if (fs.existsSync(path.join(cwd, 'server', 'src'))) {
+    return path.resolve(cwd, 'server', 'data');
+  }
+  return path.join(packageDir, 'data');
+}
+
+export function resolveDefaultWebDistDir(
+  packageDir,
+  cwd = process.cwd(),
+  env = process.env
+) {
+  const candidates = [
+    env.TIDYDESK_WEB_DIST_DIR,
+    path.join(packageDir, 'dist'),
+    path.resolve(cwd, 'dist'),
+    path.resolve(packageDir, '..', 'dist')
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate);
+    if (fs.existsSync(path.join(resolved, 'index.html'))) {
+      return resolved;
+    }
+  }
+  return path.resolve(cwd, 'dist');
+}
 
 export const USER_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 export const WORKSPACE_ID_RE = /^[a-zA-Z0-9_:-]{1,64}$/;

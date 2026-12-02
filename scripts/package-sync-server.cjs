@@ -64,43 +64,55 @@ function createZipArchive(sourceDir, zipPath) {
   }
 }
 
-function main() {
-  const projectRoot = path.resolve(__dirname, '..');
+/**
+ * Assemble the canonical self-contained sync server runtime directory shared by
+ * both the GHCR Docker image build and the zero-Docker Release ZIP archive.
+ */
+function stageSyncServerBundle({
+  projectRoot = path.resolve(__dirname, '..'),
+  outRoot = path.join(projectRoot, 'release-server'),
+  stagingDir = path.join(outRoot, 'tidydesk-sync-server'),
+  rebuild = false
+} = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+  const version = String(pkg.version || '').trim();
+  if (!version) {
+    throw new Error('[CRITICAL] package.json missing valid version for server staging');
+  }
+
   const distDir = path.join(projectRoot, 'dist');
-  if (!fs.existsSync(path.join(distDir, 'index.html')) || process.argv.includes('--rebuild')) {
+  if (!fs.existsSync(path.join(distDir, 'index.html')) || rebuild) {
     console.log('[TIDYDESK-SERVER-PKG] Building frontend dist/ bundle...');
     runNpmBuild(projectRoot);
   }
 
-  const outRoot = path.join(projectRoot, 'release-server');
-  const stagingDir = path.join(outRoot, 'tidydesk-sync-server');
   fs.rmSync(stagingDir, { recursive: true, force: true });
   fs.mkdirSync(stagingDir, { recursive: true });
 
   copyDirClean(path.join(projectRoot, 'server', 'src'), path.join(stagingDir, 'src'));
   copyDirClean(path.join(projectRoot, 'server', 'sql'), path.join(stagingDir, 'sql'));
   copyDirClean(distDir, path.join(stagingDir, 'dist'));
-  fs.copyFileSync(
-    path.join(projectRoot, 'server', 'docker-compose.yml'),
-    path.join(stagingDir, 'docker-compose.yml')
-  );
-  fs.copyFileSync(
-    path.join(projectRoot, 'server', 'README.md'),
-    path.join(stagingDir, 'README.md')
-  );
+
+  for (const fileName of ['docker-compose.yml', 'Dockerfile', 'README.md']) {
+    const srcPath = path.join(projectRoot, 'server', fileName);
+    if (!fs.existsSync(srcPath)) {
+      throw new Error(`[CRITICAL] Missing server release asset: ${srcPath}`);
+    }
+    fs.copyFileSync(srcPath, path.join(stagingDir, fileName));
+  }
 
   fs.writeFileSync(
     path.join(stagingDir, 'package.json'),
     JSON.stringify(
       {
         name: 'tidydesk-sync-server',
-        version: pkg.version,
+        version,
         private: true,
         type: 'module',
         scripts: {
           start: 'node src/index.mjs',
-          cli: 'node src/cli.mjs'
+          cli: 'node src/cli.mjs',
+          healthcheck: 'node src/healthcheck.mjs'
         }
       },
       null,
@@ -120,9 +132,36 @@ function main() {
     { encoding: 'utf8', mode: 0o755 }
   );
 
-  const zipPath = path.join(outRoot, `tidydesk-sync-server-v${pkg.version}.zip`);
-  createZipArchive(stagingDir, zipPath);
-  console.log(`[TIDYDESK-SERVER-PKG] Packed sync server + mobile PWA bundle: ${zipPath}`);
+  return { version, outRoot, stagingDir };
 }
 
-main();
+function packageSyncServer({
+  projectRoot = path.resolve(__dirname, '..'),
+  outRoot = path.join(projectRoot, 'release-server'),
+  stagingDir = path.join(outRoot, 'tidydesk-sync-server'),
+  rebuild = false,
+  stageOnly = false
+} = {}) {
+  const staged = stageSyncServerBundle({ projectRoot, outRoot, stagingDir, rebuild });
+  if (stageOnly) {
+    console.log(`[TIDYDESK-SERVER-PKG] Staged sync server runtime cleanly: ${staged.stagingDir}`);
+    return { ...staged, zipPath: null };
+  }
+
+  const zipPath = path.join(staged.outRoot, `tidydesk-sync-server-v${staged.version}.zip`);
+  createZipArchive(staged.stagingDir, zipPath);
+  console.log(`[TIDYDESK-SERVER-PKG] Packed sync server + mobile PWA bundle: ${zipPath}`);
+  return { ...staged, zipPath };
+}
+
+if (require.main === module) {
+  packageSyncServer({
+    rebuild: process.argv.includes('--rebuild'),
+    stageOnly: process.argv.includes('--stage-only')
+  });
+}
+
+module.exports = {
+  stageSyncServerBundle,
+  packageSyncServer
+};

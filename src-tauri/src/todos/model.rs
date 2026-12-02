@@ -194,6 +194,58 @@ pub(super) fn normalize_stored_due_time(raw: Option<&str>) -> Option<String> {
     parse_todo_due_time_input(raw).ok().flatten()
 }
 
+pub(super) fn format_hm_minutes(minutes: u32) -> String {
+    let clamped = minutes.min(23 * 60 + 59);
+    format!("{:02}:{:02}", clamped / 60, clamped % 60)
+}
+
+pub(super) fn validate_schedule_window(
+    start_date: Option<&str>,
+    start_time: Option<&str>,
+    due_date: Option<&str>,
+    due_time: Option<&str>,
+) -> Result<(), String> {
+    if let (Some(start), Some(due)) = (start_date, due_date) {
+        if due < start {
+            return Err("截止日期不能早于开始日期".to_string());
+        }
+        if start == due {
+            if let (Some(st), Some(dt)) = (start_time, due_time) {
+                if dt < st {
+                    return Err("同一天内，截止时间不能早于开始时间".to_string());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn resolve_create_start_schedule(
+    raw_start_date: Option<&str>,
+    raw_start_time: Option<&str>,
+    today_iso: &str,
+    now_hm: &str,
+) -> Result<(Option<String>, Option<String>), String> {
+    match raw_start_date {
+        None => {
+            let start_time = match raw_start_time {
+                None => parse_todo_due_time_input(Some(now_hm))?,
+                Some(raw_t) => parse_todo_due_time_input(Some(raw_t))?,
+            };
+            Ok((Some(today_iso.to_string()), start_time))
+        }
+        Some(raw_d) => {
+            let start_date = parse_todo_due_date_input(Some(raw_d))?;
+            let start_time = if start_date.is_some() {
+                parse_todo_due_time_input(raw_start_time)?
+            } else {
+                None
+            };
+            Ok((start_date, start_time))
+        }
+    }
+}
+
 pub(super) fn parse_todo_recurrence_input(raw: Option<&str>) -> Result<&'static str, String> {
     let Some(raw) = raw else {
         return Ok("none");
@@ -321,6 +373,27 @@ pub(super) fn advance_due_date_by_recurrence(
     }
 }
 
+fn compute_followup_start_date(
+    source_start_date: Option<&str>,
+    source_due_date: Option<&str>,
+    next_due_date: &str,
+) -> Option<String> {
+    let start_iso = normalize_stored_due_date(source_start_date)?;
+    let Some(due_iso) = normalize_stored_due_date(source_due_date) else {
+        return Some(next_due_date.to_string());
+    };
+    let start_year: i64 = start_iso[0..4].parse().ok()?;
+    let start_month: i64 = start_iso[5..7].parse().ok()?;
+    let start_day: i64 = start_iso[8..10].parse().ok()?;
+    let due_year: i64 = due_iso[0..4].parse().ok()?;
+    let due_month: i64 = due_iso[5..7].parse().ok()?;
+    let due_day: i64 = due_iso[8..10].parse().ok()?;
+    let span_days = (days_from_civil(due_year, due_month, due_day)
+        - days_from_civil(start_year, start_month, start_day))
+    .max(0);
+    shift_iso_date_days(next_due_date, -span_days)
+}
+
 pub(super) fn build_recurring_followup_card(
     source: &Value,
     index: &Value,
@@ -330,6 +403,16 @@ pub(super) fn build_recurring_followup_card(
 ) -> Value {
     let next_id = create_todo_id("card");
     let next_position = column_position_for_prepend(index, "todo");
+    let next_start_date = compute_followup_start_date(
+        source["startDate"].as_str(),
+        source["dueDate"].as_str(),
+        next_due_date,
+    );
+    let next_start_time = if next_start_date.is_some() {
+        normalize_stored_due_time(source["startTime"].as_str())
+    } else {
+        None
+    };
     let subtasks: Vec<Value> = source["subtasks"]
         .as_array()
         .map(|items| {
@@ -359,6 +442,8 @@ pub(super) fn build_recurring_followup_card(
         "columnId": "todo",
         "title": source["title"],
         "priority": normalize_stored_priority(source["priority"].as_str()),
+        "startDate": next_start_date.map(|v| json!(v)).unwrap_or(Value::Null),
+        "startTime": next_start_time.map(|v| json!(v)).unwrap_or(Value::Null),
         "dueDate": next_due_date,
         "dueTime": source.get("dueTime").cloned().unwrap_or(Value::Null),
         "recurrence": normalize_stored_recurrence(source["recurrence"].as_str()),
@@ -394,6 +479,8 @@ pub struct CreateTodoCardPayload {
     pub content: Option<String>,
     pub column_id: Option<String>,
     pub priority: Option<String>,
+    pub start_date: Option<String>,
+    pub start_time: Option<String>,
     pub due_date: Option<String>,
     pub due_time: Option<String>,
     pub recurrence: Option<String>,
@@ -411,6 +498,8 @@ pub struct UpdateTodoCardPayload {
     pub content: Option<String>,
     pub column_id: Option<String>,
     pub priority: Option<String>,
+    pub start_date: Option<String>,
+    pub start_time: Option<String>,
     pub due_date: Option<String>,
     pub due_time: Option<String>,
     pub recurrence: Option<String>,
@@ -577,6 +666,13 @@ pub(super) fn normalize_todo_index(index: Value) -> Value {
 
             let priority =
                 normalize_stored_priority(card_obj.get("priority").and_then(Value::as_str));
+            let start_date =
+                normalize_stored_due_date(card_obj.get("startDate").and_then(Value::as_str));
+            let start_time = if start_date.is_some() {
+                normalize_stored_due_time(card_obj.get("startTime").and_then(Value::as_str))
+            } else {
+                None
+            };
             let due_date =
                 normalize_stored_due_date(card_obj.get("dueDate").and_then(Value::as_str));
             let due_time = if due_date.is_some() {
@@ -611,6 +707,14 @@ pub(super) fn normalize_todo_index(index: Value) -> Value {
             next_card.insert("columnId".to_string(), json!(column_id));
             next_card.insert("title".to_string(), json!(title));
             next_card.insert("priority".to_string(), json!(priority));
+            next_card.insert(
+                "startDate".to_string(),
+                start_date.map(|v| json!(v)).unwrap_or(Value::Null),
+            );
+            next_card.insert(
+                "startTime".to_string(),
+                start_time.map(|v| json!(v)).unwrap_or(Value::Null),
+            );
             next_card.insert(
                 "dueDate".to_string(),
                 due_date.map(|v| json!(v)).unwrap_or(Value::Null),
@@ -1544,6 +1648,8 @@ mod tests {
             "boardId": "default-board",
             "title": "周会纪要",
             "priority": "high",
+            "startDate": "2026-11-30",
+            "startTime": "09:15",
             "dueDate": "2026-12-02",
             "dueTime": "10:00",
             "recurrence": "weekly",
@@ -1554,9 +1660,47 @@ mod tests {
         });
         let next = build_recurring_followup_card(&src, &index, "2026-12-09", "alice", "2000");
         assert_eq!(next["columnId"], json!("todo"));
+        assert_eq!(next["startDate"], json!("2026-12-07"));
+        assert_eq!(next["startTime"], json!("09:15"));
         assert_eq!(next["dueDate"], json!("2026-12-09"));
         assert_eq!(next["dueTime"], json!("10:00"));
         assert_eq!(next["recurrence"], json!("weekly"));
         assert_eq!(next["subtasks"][0]["completed"], json!(false));
+
+        assert_eq!(
+            resolve_create_start_schedule(None, None, "2026-12-02", "18:30").unwrap(),
+            (Some("2026-12-02".to_string()), Some("18:30".to_string()))
+        );
+        assert_eq!(
+            resolve_create_start_schedule(Some(""), Some("18:30"), "2026-12-02", "18:30").unwrap(),
+            (None, None)
+        );
+        assert_eq!(
+            resolve_create_start_schedule(Some("2026-12-05"), Some(""), "2026-12-02", "18:30")
+                .unwrap(),
+            (Some("2026-12-05".to_string()), None)
+        );
+
+        assert!(validate_schedule_window(
+            Some("2026-12-02"),
+            Some("09:00"),
+            Some("2026-12-01"),
+            None
+        )
+        .is_err());
+        assert!(validate_schedule_window(
+            Some("2026-12-02"),
+            Some("10:00"),
+            Some("2026-12-02"),
+            Some("09:59")
+        )
+        .is_err());
+        assert!(validate_schedule_window(
+            Some("2026-12-02"),
+            Some("18:30"),
+            Some("2026-12-02"),
+            None
+        )
+        .is_ok());
     }
 }

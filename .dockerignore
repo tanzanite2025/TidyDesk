@@ -1,0 +1,15 @@
+.git
+.github
+node_modules
+mobile-android
+src-tauri
+e2e-tests
+server/data
+server/test
+release-tauri
+release-windows
+release-android
+*.zip
+*.exe
+*.apk
+.env

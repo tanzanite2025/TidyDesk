@@ -10,6 +10,8 @@ export interface TodoCardLocalDraft {
   content: string;
   columnId?: string;
   priority?: TodoPriority;
+  startDate?: string;
+  startTime?: string;
   dueDate?: string;
   dueTime?: string;
   recurrence?: TodoRecurrence;
@@ -54,6 +56,13 @@ export function parseTodoCardDraftValue(
   }
   if (typeof candidate.priority === 'string') {
     parsed.priority = normalizeTodoPriority(candidate.priority);
+  }
+  if (typeof candidate.startDate === 'string') {
+    parsed.startDate = candidate.startDate;
+  }
+  if (typeof candidate.startTime === 'string') {
+    const cleanStartTime = normalizeDueTimeInput(candidate.startTime);
+    if (cleanStartTime) parsed.startTime = cleanStartTime;
   }
   if (typeof candidate.dueDate === 'string') {
     parsed.dueDate = candidate.dueDate;

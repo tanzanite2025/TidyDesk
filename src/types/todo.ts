@@ -93,6 +93,8 @@ export interface TodoCard {
   columnId: string;
   title: string;
   priority?: TodoPriority;
+  startDate?: string | null;
+  startTime?: string | null;
   dueDate?: string | null;
   dueTime?: string | null;
   recurrence?: TodoRecurrence;
@@ -236,6 +238,8 @@ export interface CreateTodoCardInput {
   content?: string;
   columnId?: string;
   priority?: TodoPriority;
+  startDate?: string | null;
+  startTime?: string | null;
   dueDate?: string | null;
   dueTime?: string | null;
   recurrence?: TodoRecurrence;
@@ -251,6 +255,8 @@ export interface UpdateTodoCardInput {
   content?: string;
   columnId?: string;
   priority?: TodoPriority;
+  startDate?: string | null;
+  startTime?: string | null;
   dueDate?: string | null;
   dueTime?: string | null;
   recurrence?: TodoRecurrence;

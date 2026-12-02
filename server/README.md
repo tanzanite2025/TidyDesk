@@ -1,64 +1,81 @@
-# TidyDesk Sync Server (MVP)
+# TidyDesk Sync Server
 
-零外部 npm 依赖、基于 Node.js 22 原生运行的 TidyDesk 协同服务端（Phase 1 默认内置 `node:sqlite` WAL 事务数据库 `tidydesk-sync.db`，支持通过 `TIDYDESK_STORE_DRIVER=json` 秒级回退；Phase 2 已实现零依赖 PostgreSQL v3 驱动与 MinIO SigV4 对象存储适配器，可通过 `TIDYDESK_STORE_DRIVER=postgres` + `TIDYDESK_PG_URL` + `TIDYDESK_MINIO_ENDPOINT` 启用，并配套 `node src/migrate.mjs` 数据迁移与逐条对账工具），配套 `sql/schema.sql` 与 `docker-compose.yml`。
+零外部 npm 依赖、基于 Node.js 22 原生运行的 TidyDesk 协同服务端（默认内置 `node:sqlite` WAL 事务数据库 `tidydesk-sync.db`，支持通过 `TIDYDESK_STORE_DRIVER=json` 秒级回退；也内置零依赖 PostgreSQL v3 驱动与 MinIO SigV4 对象存储适配器，可通过 `TIDYDESK_STORE_DRIVER=postgres` 启用并通过 `node src/migrate.mjs` 完成数据迁移与逐条对账）。服务端同时托管前端与移动端 PWA 静态资源（`/?mode=mobile`）。
 
-## 本地一键启动
+---
 
-### 方式 A：使用 GitHub Release 一体部署包（无需手动构建前端）
-从 GitHub Releases 下载并解压 `tidydesk-sync-server-v<version>.zip` 后，直接双击 `start.bat`（Windows）或在目录内运行：
+## 方式一：云服务器 / NAS 容器部署（推荐，GitHub Packages GHCR）
+
+每当发布正式版本时，GitHub Actions 会自动构建并推送 **`linux/amd64` + `linux/arm64` 双架构镜像**到 GitHub Container Registry（GHCR），**无需下载源码也无需解压代码目录**：
 
 ```bash
-node src/index.mjs
+# 单机 SQLite 模式一键启动（默认监听 8787 端口，数据持久化在 Docker 卷 tidydesk_sync_data）
+docker run -d \
+  --name tidydesk-sync \
+  --restart unless-stopped \
+  -p 8787:8787 \
+  -v tidydesk_sync_data:/data/sync \
+  ghcr.io/tanzanite2025/tidydesk-sync:latest
 ```
 
-压缩包已内置预编译的 `dist/` 移动端 PWA 静态资源，服务会自动发现并托管 `/?mode=mobile` 与 `/manifest.webmanifest`。
+或直接复制 `server/docker-compose.yml` 后执行：
 
-### 方式 B：从代码仓库启动
+```bash
+# 默认 SQLite 单机模式
+docker compose up -d
+
+# 升级到最新版本并平滑重启（内置 SIGTERM 优雅关停与 SQLite WAL 收尾）
+docker compose pull && docker compose up -d
+
+# 如需开启 PostgreSQL + MinIO 集群存储（先修改 docker-compose.yml 中的环境变量）
+docker compose --profile prod-db up -d
+```
+
+> **容器权限说明**：镜像默认使用非特权 `node` 用户（UID `1000`）运行。使用默认命名卷 `tidydesk_sync_data` 时权限自动就绪；若改为宿主机 bind mount（如 `-v /opt/tidydesk/data:/data/sync`），请确保宿主机目录对 UID `1000` 可写（`chown -R 1000:1000 /opt/tidydesk/data`）。
+
+### 容器内运维 CLI（免重启热生效）
+
+```bash
+docker exec -it tidydesk-sync node src/cli.mjs useradd alice --password "YourStrongPassword!" --name "Alice"
+docker exec -it tidydesk-sync node src/cli.mjs list
+```
+
+---
+
+## 方式二：免 Docker 本地直跑（GitHub Release ZIP 部署包）
+
+适合不想安装 Docker 的 Windows / Linux 本机或局域网环境（要求宿主机安装 **Node.js 22+**）：
+
+1. 从 GitHub Releases 下载并解压 `tidydesk-sync-server-v<version>.zip`。
+2. Windows 双击 `start.bat`，或在目录内运行：
+   ```bash
+   node src/index.mjs
+   ```
+   压缩包已内置预编译的 `dist/` 移动端 PWA 资源与同源 `Dockerfile` / `docker-compose.yml`。
+
+---
+
+## 方式三：从源码仓库构建与本地镜像验证
 
 ```bash
 npm run build
+npm run server:stage
+docker build -f release-server/tidydesk-sync-server/Dockerfile -t tidydesk-sync:local release-server/tidydesk-sync-server
+```
+
+直接从代码库本地启动服务端与自动化测试：
+
+```bash
 node server/src/index.mjs
+node --test server/test/*.test.mjs scripts/test-release-scripts.mjs
 ```
 
-默认监听 `http://0.0.0.0:8787`（支持同局域网手机端直连），启动后即可在手机或电脑浏览器直接访问移动端面板：
-- 移动端 URL：`http://<电脑局域网IP>:8787/?mode=mobile`（支持在 iOS Safari / Android Chrome 点击「添加到主屏幕」作为独立 PWA 应用运行）
-- 账号 ID：`user_01`（如 `alice` / `bob`）
-- 服务端 URL：`http://<电脑局域网IP>:8787`
-- Token：任意非空字符串（或通过环境变量 `TIDYDESK_SYNC_TOKENS='{"user_01":"secret"}'` 严格校验）
+---
 
-## 账号、密码与设备管理（CLI 免重启热生效）
+## 核心接口与访问路径
 
-服务端支持**密码登录换取随机设备 Token**，所有密码均以加盐 `scrypt` 落盘，Token 在服务端仅保留 SHA-256 哈希，且修改后会由运行中服务端自动热加载（详细机制见 [轻量账户管理与多工作区隔离指南](../docs/development/TODO_AUTH_AND_WORKSPACE_GUIDE.md)）：
-
-```bash
-# 创建用户并设置密码
-node server/src/cli.mjs useradd alice --password "YourStrongPassword!" --name "Alice"
-
-# 修改密码（可选同时吊销全部已签发设备）
-node server/src/cli.mjs passwd alice --password "NewPassword!" --revoke-all
-
-# 查看所有账号与活跃设备会话、吊销指定设备或禁用账号
-node server/src/cli.mjs list
-node server/src/cli.mjs token-revoke tok_xxxx
-node server/src/cli.mjs disable bob
-```
-
-## 运行自动化测试
-
-```bash
-node --test server/test/*.test.mjs
-```
-
-## 核心接口
-
-- `GET /health`
-- `POST /api/v1/auth/login`（账号 + 密码校验后签发随机设备 Token，不耦合业务数据）
-- `POST /api/v1/auth/verify`（仅校验 Token、User ID 与目标工作区权限）
-- `POST /api/v1/auth/logout`（吊销当前设备 Token）
-- `POST /api/v1/auth/password`、`GET /api/v1/auth/sessions`、`POST /api/v1/auth/sessions/revoke`
-- `GET /api/v1/workspaces`（列出当前用户共享 `default` 与私人 `private:<userId>` 工作区）
-- `GET /api/v1/sync/events?workspaceId=<id>`（SSE 实时变更推送流）
-- `POST /api/v1/media/presign`（SHA-256 去重秒传检测）
-- `PUT / GET /api/v1/media/blob/:kind/:key`（`thumb` / `original`）
-- `POST /api/v1/sync/push`（含 `baseRevision` 冲突检测与成员级子任务/附件合并）
-- `GET /api/v1/sync/pull?workspaceId=<id>&cursor=<seq>`（基于单调游标增量拉取）
+- 移动端 H5 / PWA：`http://<服务器IP>:8787/?mode=mobile`
+- 健康探针：`GET /health`
+- 认证与会话：`POST /api/v1/auth/register`、`POST /api/v1/auth/login`、`POST /api/v1/auth/verify`、`POST /api/v1/auth/logout`、`POST /api/v1/auth/password`、`GET /api/v1/auth/sessions`、`POST /api/v1/auth/sessions/revoke`
+- 工作区与同步：`GET /api/v1/workspaces`、`GET /api/v1/sync/events?workspaceId=<id>`（SSE）、`POST /api/v1/sync/push`、`GET /api/v1/sync/pull`
+- 媒体与附件：`POST /api/v1/media/presign`、`PUT / GET /api/v1/media/blob/:kind/:key`（`thumb` / `original` / `file`）

@@ -106,12 +106,32 @@ export function advanceDueDateByRecurrence(
   return seed;
 }
 
-function diffCalendarDays(targetIso: string, todayIso: string): number {
-  const [ty, tm, td] = targetIso.split('-').map(Number);
-  const [cy, cm, cd] = todayIso.split('-').map(Number);
+/**
+ * Compute whole-day difference (`targetIso - baseIso`) in local calendar days.
+ */
+export function diffCalendarDays(targetIso: string, baseIso: string): number {
+  const cleanTarget = normalizeDueDateInput(targetIso);
+  const cleanBase = normalizeDueDateInput(baseIso);
+  if (!cleanTarget || !cleanBase) {
+    throw new Error(`[CRITICAL] Invalid ISO date for diffCalendarDays: ${targetIso} vs ${baseIso}`);
+  }
+  const [ty, tm, td] = cleanTarget.split('-').map(Number);
+  const [cy, cm, cd] = cleanBase.split('-').map(Number);
   const targetUtc = Date.UTC(ty, tm - 1, td);
   const todayUtc = Date.UTC(cy, cm - 1, cd);
   return Math.round((targetUtc - todayUtc) / 86_400_000);
+}
+
+/**
+ * Shift a valid `YYYY-MM-DD` local calendar date by `deltaDays` days.
+ */
+export function addCalendarDays(baseIso: string, deltaDays: number): string {
+  const cleanBase = normalizeDueDateInput(baseIso);
+  if (!cleanBase) {
+    throw new Error(`[CRITICAL] Invalid ISO date for addCalendarDays: ${baseIso}`);
+  }
+  const [y, m, d] = cleanBase.split('-').map(Number);
+  return localIsoDate(0, new Date(y, m - 1, d + Math.trunc(deltaDays)));
 }
 
 /**
@@ -179,4 +199,135 @@ export function evaluateDueDateBadge(
     label: `${shortDate}${timeSuffix}`,
     badgeClass: 'border-slate-200 bg-slate-100 text-slate-600'
   };
+}
+
+export interface CalendarDayCell {
+  isoDate: string;
+  dayNumber: number;
+  inCurrentMonth: boolean;
+  isToday: boolean;
+}
+
+export interface CalendarYearMonth {
+  year: number;
+  monthIndex: number;
+}
+
+/**
+ * Shift `(year, monthIndex)` by `deltaMonths` cleanly across year boundaries (`monthIndex` is 0-11).
+ */
+export function shiftCalendarMonth(
+  year: number,
+  monthIndex: number,
+  deltaMonths: number
+): CalendarYearMonth {
+  const shifted = new Date(year, monthIndex + deltaMonths, 1);
+  return {
+    year: shifted.getFullYear(),
+    monthIndex: shifted.getMonth()
+  };
+}
+
+/**
+ * Resolve the initial calendar month from a stored YYYY-MM-DD value, falling back to `now`.
+ */
+export function resolveInitialCalendarMonth(
+  selectedIso?: string | null,
+  now = new Date()
+): CalendarYearMonth {
+  const normalized = normalizeDueDateInput(selectedIso);
+  if (normalized) {
+    const [y, m] = normalized.split('-').map(Number);
+    return { year: y, monthIndex: m - 1 };
+  }
+  return { year: now.getFullYear(), monthIndex: now.getMonth() };
+}
+
+/**
+ * Build a stable 6x7 (42-cell) Sunday-first calendar grid for `(year, monthIndex)`.
+ */
+export function buildCalendarMonthGrid(
+  year: number,
+  monthIndex: number,
+  todayIso = localIsoDate(0)
+): CalendarDayCell[] {
+  const firstDay = new Date(year, monthIndex, 1);
+  const leadingOffset = firstDay.getDay();
+  const cells: CalendarDayCell[] = [];
+  for (let i = 0; i < 42; i += 1) {
+    const cellDate = new Date(year, monthIndex, 1 - leadingOffset + i);
+    const isoDate = localIsoDate(0, cellDate);
+    cells.push({
+      isoDate,
+      dayNumber: cellDate.getDate(),
+      inCurrentMonth: cellDate.getFullYear() === year && cellDate.getMonth() === monthIndex,
+      isToday: isoDate === todayIso
+    });
+  }
+  return cells;
+}
+
+/**
+ * Validate `[startDate+startTime, dueDate+dueTime]` invariant and return an explicit error or `null`.
+ */
+export function validateScheduleWindow(params: {
+  startDate?: string | null;
+  startTime?: string | null;
+  dueDate?: string | null;
+  dueTime?: string | null;
+}): string | null {
+  const startDate = normalizeDueDateInput(params.startDate);
+  const dueDate = normalizeDueDateInput(params.dueDate);
+  const startTime = startDate ? normalizeDueTimeInput(params.startTime) : null;
+  const dueTime = dueDate ? normalizeDueTimeInput(params.dueTime) : null;
+
+  if (startDate && dueDate) {
+    if (dueDate < startDate) {
+      return '截止日期不能早于开始日期';
+    }
+    if (startDate === dueDate && startTime && dueTime && dueTime < startTime) {
+      return '同一天内，截止时间不能早于开始时间';
+    }
+  }
+  return null;
+}
+
+/**
+ * Default omitted `startDate`/`startTime` on card creation to local now while preserving explicit clearing.
+ */
+export function resolveCreateStartSchedule(params: {
+  rawStartDate?: string | null;
+  rawStartTime?: string | null;
+  todayIso?: string;
+  nowHm?: string;
+}): { startDate: string | null; startTime: string | null } {
+  const todayIso = params.todayIso ?? localIsoDate(0);
+  const nowHm = params.nowHm ?? localHmTime();
+  if (params.rawStartDate === undefined || params.rawStartDate === null) {
+    const startTime =
+      params.rawStartTime === undefined || params.rawStartTime === null
+        ? normalizeDueTimeInput(nowHm)
+        : normalizeDueTimeInput(params.rawStartTime);
+    return { startDate: todayIso, startTime };
+  }
+  const startDate = normalizeDueDateInput(params.rawStartDate);
+  const startTime = startDate ? normalizeDueTimeInput(params.rawStartTime) : null;
+  return { startDate, startTime };
+}
+
+/**
+ * Preserve the original `[startDate, dueDate]` day span when spawning the next recurring occurrence.
+ */
+export function computeFollowupStartDate(
+  sourceStartDate: string | null | undefined,
+  sourceDueDate: string | null | undefined,
+  nextDueDate: string
+): string | null {
+  const startIso = normalizeDueDateInput(sourceStartDate);
+  if (!startIso) return null;
+  const dueIso = normalizeDueDateInput(sourceDueDate);
+  if (!dueIso) return nextDueDate;
+  const spanDays = Math.max(0, diffCalendarDays(dueIso, startIso));
+  const [ny, nm, nd] = nextDueDate.split('-').map(Number);
+  return localIsoDate(0, new Date(ny, nm - 1, nd - spanDays));
 }

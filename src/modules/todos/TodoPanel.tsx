@@ -2,15 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Loader2, Plus, RefreshCw, X } from 'lucide-react';
 import { TodoProvider, useTodos } from '../../context/TodoContext';
 import { nativeClient } from '../../native/native-client';
-import type { TodoColumn } from '../../types/todo';
 import { clearCommentDraftCache } from './TodoCommentsSection';
 import { TodoArchiveDrawer } from './TodoArchiveDrawer';
 import { TodoCardModal } from './TodoCardModal';
-import { TodoCardTile } from './TodoCardTile';
 import { TodoFilterBar } from './TodoFilterBar';
+import { TodoGanttView, type TodoGanttViewHandle } from './TodoGanttView';
+import { TodoKanbanBoard } from './TodoKanbanBoard';
+import { TodoViewSwitchBar } from './TodoViewSwitchBar';
 import { TodoCommentNotificationBanner, TodoUnreadBell } from './TodoUnreadBell';
 import { TodoWorkspaceSwitchPill } from './TodoWorkspaceSwitchPill';
 import { FloatingWindowFrame } from '../shared/FloatingWindowFrame';
+import {
+  DEFAULT_TODO_BOARD_VIEW_PREFERENCE,
+  loadTodoBoardViewPreference,
+  saveTodoBoardViewPreference,
+  type TodoBoardViewPreference
+} from './boardViewPreference';
+import { localIsoDate } from './dueAndAssignee';
+import { summarizeBoardScheduleStats } from './ganttLayout';
 import {
   collectBoardTags,
   EMPTY_TODO_FILTER,
@@ -18,11 +27,6 @@ import {
   hasActiveTodoFilter,
   type TodoFilterCriteria
 } from './tagsAndFilter';
-import {
-  resolveDropBeforeId,
-  resolveQuickAdvanceTarget,
-  type DropPlacement
-} from './ordering';
 
 const TodoPanelInner: React.FC = () => {
   const {
@@ -42,6 +46,7 @@ const TodoPanelInner: React.FC = () => {
     archiveDoneCards,
     listArchivedCards,
     moveCard,
+    updateCard,
     markCardCommentsRead,
     markAllCommentsRead,
     consumePendingFocusCard,
@@ -54,19 +59,34 @@ const TodoPanelInner: React.FC = () => {
   const [isCreatingQuick, setIsCreatingQuick] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [createModalColumnId, setCreateModalColumnId] = useState<string | null>(null);
-  const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{
-    columnId: string;
-    cardId: string | null;
-    placement: DropPlacement;
-  } | null>(null);
   const [boardNotice, setBoardNotice] = useState<string | null>(null);
   const [pendingFocusCardId, setPendingFocusCardId] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<TodoFilterCriteria>(EMPTY_TODO_FILTER);
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
   const [showArchiveDrawer, setShowArchiveDrawer] = useState(false);
   const [isArchivingDone, setIsArchivingDone] = useState(false);
+  const [viewPreference, setViewPreference] = useState<TodoBoardViewPreference>(() => ({
+    ...DEFAULT_TODO_BOARD_VIEW_PREFERENCE
+  }));
+  const ganttViewRef = useRef<TodoGanttViewHandle | null>(null);
   const prepareUpdateFlushRef = useRef<(() => Promise<void>) | null>(null);
+
+  const preferenceScope = activeUserId ? `account:${activeUserId}` : 'local:default';
+
+  useEffect(() => {
+    setViewPreference(loadTodoBoardViewPreference(preferenceScope));
+  }, [preferenceScope]);
+
+  const updateViewPreference = useCallback(
+    (patch: Partial<TodoBoardViewPreference>) => {
+      setViewPreference(prev => {
+        const next = { ...prev, ...patch };
+        saveTodoBoardViewPreference(preferenceScope, next);
+        return next;
+      });
+    },
+    [preferenceScope]
+  );
 
   const availableTags = useMemo(() => collectBoardTags(cards), [cards]);
 
@@ -82,6 +102,19 @@ const TodoPanelInner: React.FC = () => {
     }
     return next;
   }, [activeUserId, board, cardsByColumn, filterCriteria]);
+
+  const filteredAllCards = useMemo(
+    () =>
+      board
+        ? board.columns.flatMap(col => filteredCardsByColumn[col.id] || [])
+        : [],
+    [board, filteredCardsByColumn]
+  );
+
+  const scheduleStats = useMemo(
+    () => summarizeBoardScheduleStats(filteredAllCards, localIsoDate(0)),
+    [filteredAllCards]
+  );
 
   const totalBoardCardsCount = useMemo(
     () =>
@@ -185,97 +218,28 @@ const TodoPanelInner: React.FC = () => {
     }
   };
 
-  const clearDragState = () => {
-    setDraggingCardId(null);
-    setDropTarget(null);
-  };
-
-  const commitReorderOrMove = (
-    event: React.DragEvent,
-    column: TodoColumn,
-    targetCardId: string | null = null,
-    placement: DropPlacement = 'before'
-  ) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const cardId = event.dataTransfer.getData('text/plain') || draggingCardId;
-    clearDragState();
-    if (!cardId) return;
-    const sourceCard = cards.find(card => card.id === cardId);
-    const columnCards = cardsByColumn[column.id] || [];
-    const resolution = resolveDropBeforeId({
-      columnCards,
-      draggedCardId: cardId,
-      draggedFromColumnId: sourceCard?.columnId,
-      targetColumnId: column.id,
-      targetCardId,
-      placement
-    });
-    if (!resolution.shouldMove) return;
-    void moveCard({ id: cardId, columnId: column.id, beforeId: resolution.beforeId });
-  };
-
-  const handleCardDragOver = (
-    event: React.DragEvent<HTMLDivElement>,
-    columnId: string,
-    targetCardId: string
-  ) => {
-    if (event.dataTransfer?.types.includes('Files')) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (draggingCardId === targetCardId) {
-      if (dropTarget?.cardId === targetCardId) setDropTarget(null);
+  const handleArchiveDoneColumn = (rawColumnCount: number) => {
+    if (
+      !confirm(
+        `确认将「已完成」列中的 ${rawColumnCount} 项任务全部归档？\n归档后可在顶部归档图标随时查看或恢复。`
+      )
+    ) {
       return;
     }
-    const rect = event.currentTarget.getBoundingClientRect();
-    const placement: DropPlacement =
-      event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    if (
-      dropTarget?.columnId !== columnId ||
-      dropTarget?.cardId !== targetCardId ||
-      dropTarget?.placement !== placement
-    ) {
-      setDropTarget({ columnId, cardId: targetCardId, placement });
-    }
-  };
-
-  const handleQuickAdvance = (cardId: string, currentColumnId: string) => {
-    const advance = resolveQuickAdvanceTarget(currentColumnId);
-    if (!advance) return;
-    const targetHeadId = (cardsByColumn[advance.targetColumnId] || [])[0]?.id;
-    void moveCard({
-      id: cardId,
-      columnId: advance.targetColumnId,
-      beforeId: targetHeadId
-    });
+    setIsArchivingDone(true);
+    void archiveDoneCards()
+      .then(archivedCount => {
+        if (archivedCount > 0) {
+          setBoardNotice(`已归档 ${archivedCount} 项已完成待办。`);
+        }
+      })
+      .finally(() => setIsArchivingDone(false));
   };
 
   const preventExternalFileNavigation = (event: React.DragEvent) => {
     if (event.dataTransfer?.types.includes('Files')) {
       event.preventDefault();
     }
-  };
-
-  const columnAccent = (columnId: string) => {
-    if (columnId === 'doing') {
-      return {
-        border: 'border-amber-200/80',
-        dot: 'bg-amber-500',
-        count: 'bg-amber-50 text-amber-700'
-      };
-    }
-    if (columnId === 'done') {
-      return {
-        border: 'border-emerald-200/80',
-        dot: 'bg-emerald-500',
-        count: 'bg-emerald-50 text-emerald-700'
-      };
-    }
-    return {
-      border: 'border-sky-200/80',
-      dot: 'bg-sky-500',
-      count: 'bg-sky-50 text-sky-700'
-    };
   };
 
   return (
@@ -383,6 +347,21 @@ const TodoPanelInner: React.FC = () => {
         onChange={setFilterCriteria}
       />
 
+      <TodoViewSwitchBar
+        viewMode={viewPreference.viewMode}
+        ganttScale={viewPreference.ganttScale}
+        showUnscheduledInGantt={viewPreference.showUnscheduledInGantt}
+        scheduledCount={scheduleStats.scheduledCount}
+        unscheduledCount={scheduleStats.unscheduledCount}
+        overdueCount={scheduleStats.overdueCount}
+        onChangeViewMode={viewMode => updateViewPreference({ viewMode })}
+        onChangeGanttScale={ganttScale => updateViewPreference({ ganttScale })}
+        onToggleUnscheduledInGantt={() =>
+          updateViewPreference({ showUnscheduledInGantt: !viewPreference.showUnscheduledInGantt })
+        }
+        onJumpToToday={() => ganttViewRef.current?.jumpToToday()}
+      />
+
       <TodoCommentNotificationBanner
         notification={latestCommentNotification}
         onOpenCard={openCardSafely}
@@ -406,136 +385,63 @@ const TodoPanelInner: React.FC = () => {
         </div>
       )}
 
-      {/* Responsive Kanban Board Container */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+      {/* Responsive Workspace Container: Kanban or Gantt */}
+      <div
+        className={`min-h-0 flex-1 p-4 sm:p-5 ${
+          viewPreference.viewMode === 'gantt' ? 'overflow-hidden' : 'overflow-y-auto'
+        }`}
+      >
         {!board ? (
           <div className="grid h-full place-items-center text-[12px] text-slate-400">
             {isLoading ? <Loader2 className="animate-spin text-sky-500" size={24} /> : '待办数据不可用'}
           </div>
+        ) : viewPreference.viewMode === 'gantt' ? (
+          <TodoGanttView
+            ref={ganttViewRef}
+            columns={board.columns}
+            filteredCardsByColumn={filteredCardsByColumn}
+            ganttScale={viewPreference.ganttScale}
+            showUnscheduledInGantt={viewPreference.showUnscheduledInGantt}
+            selectedCardId={selectedCardId}
+            onSelectCard={cardId => {
+              setCreateModalColumnId(null);
+              setSelectedCardId(cardId);
+            }}
+            onCreateCardInColumn={columnId => {
+              setSelectedCardId(null);
+              setCreateModalColumnId(columnId);
+            }}
+            onCommitSchedule={(cardId, patch) => {
+              void updateCard({ id: cardId, ...patch }).then(saved => {
+                if (!saved) {
+                  setBoardNotice('更新任务排期失败，请检查日期边界或网络后重试。');
+                }
+              });
+            }}
+            onScheduleRejected={message => setBoardNotice(message)}
+          />
         ) : (
-          <div className="mx-auto grid min-h-full w-full max-w-[1680px] grid-cols-3 gap-3.5">
-            {board.columns.map(column => {
-              const columnCards = filteredCardsByColumn[column.id] || [];
-              const rawColumnCount = (cardsByColumn[column.id] || []).length;
-              const accent = columnAccent(column.id);
-              const isFiltered = hasActiveTodoFilter(filterCriteria);
-              const isColumnTailDrop =
-                dropTarget?.columnId === column.id && dropTarget.cardId === null;
-              return (
-                <section
-                  key={column.id}
-                  onDragOver={event => {
-                    if (event.dataTransfer?.types.includes('Files')) return;
-                    event.preventDefault();
-                    if (!isColumnTailDrop) {
-                      setDropTarget({ columnId: column.id, cardId: null, placement: 'after' });
-                    }
-                  }}
-                  onDrop={event => commitReorderOrMove(event, column, null, 'after')}
-                  className={`flex min-w-0 flex-col rounded-xl border transition-colors ${accent.border} ${
-                    isColumnTailDrop ? 'bg-sky-50/40 ring-2 ring-sky-300/70' : 'bg-white/80'
-                  } shadow-sm`}
-                >
-                  <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className={`h-2 w-2 shrink-0 rounded-full ${accent.dot}`} />
-                      <div className="truncate text-[12px] font-bold text-slate-800">{column.title}</div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${accent.count}`}>
-                        {isFiltered && columnCards.length !== rawColumnCount
-                          ? `${columnCards.length}/${rawColumnCount}`
-                          : columnCards.length}
-                      </span>
-                      {column.id === 'done' && rawColumnCount > 0 && (
-                        <button
-                          type="button"
-                          disabled={isArchivingDone}
-                          onClick={() => {
-                            if (
-                              !confirm(
-                                `确认将「已完成」列中的 ${rawColumnCount} 项任务全部归档？\n归档后可在顶部归档图标随时查看或恢复。`
-                              )
-                            ) {
-                              return;
-                            }
-                            setIsArchivingDone(true);
-                            void archiveDoneCards()
-                              .then(archivedCount => {
-                                if (archivedCount > 0) {
-                                  setBoardNotice(`已归档 ${archivedCount} 项已完成待办。`);
-                                }
-                              })
-                              .finally(() => setIsArchivingDone(false));
-                          }}
-                          className="rounded p-0.5 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-45"
-                          title={`归档全部已完成待办 (${rawColumnCount})`}
-                        >
-                          <Archive size={13} />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedCardId(null);
-                          setCreateModalColumnId(column.id);
-                        }}
-                        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                        title={`在「${column.title}」中新建任务`}
-                      >
-                        <Plus size={13} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex-1 space-y-2.5 p-2.5">
-                    {columnCards.length === 0 && isFiltered && rawColumnCount > 0 ? (
-                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-6 text-center text-[11px] text-slate-400">
-                        无匹配卡片
-                      </div>
-                    ) : (
-                      columnCards.map(card => {
-                        const cardDropIndicator =
-                          dropTarget?.columnId === column.id && dropTarget.cardId === card.id
-                            ? dropTarget.placement
-                            : null;
-                        return (
-                          <TodoCardTile
-                            key={card.id}
-                            card={card}
-                            isSelected={card.id === selectedCardId}
-                            dropIndicator={cardDropIndicator}
-                            onSelect={() => {
-                              setCreateModalColumnId(null);
-                              setSelectedCardId(card.id);
-                            }}
-                            onDragStart={event => {
-                              event.dataTransfer.setData('text/plain', card.id);
-                              event.dataTransfer.effectAllowed = 'move';
-                              setDraggingCardId(card.id);
-                            }}
-                            onDragOverCard={event => handleCardDragOver(event, column.id, card.id)}
-                            onDropOnCard={event =>
-                              commitReorderOrMove(
-                                event,
-                                column,
-                                card.id,
-                                dropTarget?.columnId === column.id &&
-                                  dropTarget.cardId === card.id
-                                  ? dropTarget.placement
-                                  : 'before'
-                              )
-                            }
-                            onDragEnd={clearDragState}
-                            onQuickAdvance={() => handleQuickAdvance(card.id, card.columnId)}
-                          />
-                        );
-                      })
-                    )}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
+          <TodoKanbanBoard
+            columns={board.columns}
+            cards={cards}
+            cardsByColumn={cardsByColumn}
+            filteredCardsByColumn={filteredCardsByColumn}
+            selectedCardId={selectedCardId}
+            isFiltered={hasActiveTodoFilter(filterCriteria)}
+            isArchivingDone={isArchivingDone}
+            onSelectCard={cardId => {
+              setCreateModalColumnId(null);
+              setSelectedCardId(cardId);
+            }}
+            onCreateCardInColumn={columnId => {
+              setSelectedCardId(null);
+              setCreateModalColumnId(columnId);
+            }}
+            onMoveCard={input => {
+              void moveCard(input);
+            }}
+            onArchiveDoneColumn={handleArchiveDoneColumn}
+          />
         )}
       </div>
 

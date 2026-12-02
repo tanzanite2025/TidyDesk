@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { resolveDefaultDataDir, resolveServerPackageDir } from './fs_utils.mjs';
 import { openSyncSqliteDatabase } from './sqlite_db.mjs';
 import { createServerStorage } from './storage_factory.mjs';
 import { extractLegacyScopedRecords, readBlobFromDisk } from './storage_shared.mjs';
@@ -506,7 +507,7 @@ export async function migrateAndReconcile({
 async function runCli() {
   const args = process.argv.slice(2);
   let fromDriver = 'sqlite';
-  let dataDir = process.env.TIDYDESK_DATA_DIR || path.resolve(process.cwd(), 'server', 'data');
+  let dataDir = resolveDefaultDataDir(resolveServerPackageDir(import.meta.url));
   let pgUrl = process.env.TIDYDESK_PG_URL;
   let verifyOnly = false;
 

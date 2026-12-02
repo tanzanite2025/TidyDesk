@@ -22,8 +22,12 @@ import { computeUnreadCommentSummary, truncateCommentPreview } from '../modules/
 import { queryArchivedCardsPage } from '../modules/todos/archiveAndWorkspace';
 import {
   advanceDueDateByRecurrence,
+  computeFollowupStartDate,
+  normalizeDueDateInput,
   normalizeDueTimeInput,
-  normalizeTodoRecurrence
+  normalizeTodoRecurrence,
+  resolveCreateStartSchedule,
+  validateScheduleWindow
 } from '../modules/todos/dueAndAssignee';
 import { resolveDocumentMimeType } from '../modules/todos/mediaUtils';
 import { normalizeTodoTags } from '../modules/todos/tagsAndFilter';
@@ -541,6 +545,12 @@ export function createWebTodosModule(
       return { updated: nextCard, spawned: null };
     }
     const nextDueDate = advanceDueDateByRecurrence(nextCard.dueDate, rec);
+    const nextStartDate = computeFollowupStartDate(
+      nextCard.startDate,
+      nextCard.dueDate,
+      nextDueDate
+    );
+    const nextStartTime = nextStartDate ? normalizeDueTimeInput(nextCard.startTime) ?? null : null;
     const existingList = Array.from(ctx.cardsById.values());
     const spawnedId = createUuid();
     const spawned: TodoCard = {
@@ -549,6 +559,8 @@ export function createWebTodosModule(
       columnId: 'todo',
       title: nextCard.title,
       priority: normalizeTodoPriority(nextCard.priority),
+      startDate: nextStartDate,
+      startTime: nextStartTime,
       dueDate: nextDueDate,
       dueTime: nextCard.dueDate ? nextCard.dueTime ?? null : null,
       recurrence: rec,
@@ -593,8 +605,21 @@ export function createWebTodosModule(
       const now = String(Date.now());
       const existing = Array.from(ctx.cardsById.values());
       const colId = payload.columnId || 'todo';
-      const dueDate = payload.dueDate ? payload.dueDate.trim() || null : null;
+      const { startDate, startTime } = resolveCreateStartSchedule({
+        rawStartDate: payload.startDate,
+        rawStartTime: payload.startTime
+      });
+      const dueDate = payload.dueDate ? normalizeDueDateInput(payload.dueDate) : null;
       const dueTime = dueDate ? normalizeDueTimeInput(payload.dueTime) : null;
+      const scheduleErr = validateScheduleWindow({
+        startDate,
+        startTime,
+        dueDate,
+        dueTime
+      });
+      if (scheduleErr) {
+        throw new Error(scheduleErr);
+      }
       const recurrence = normalizeTodoRecurrence(payload.recurrence);
       const card: TodoCard = {
         id: createUuid(),
@@ -602,6 +627,8 @@ export function createWebTodosModule(
         columnId: colId,
         title: (payload.title || '').trim() || '新待办',
         priority: normalizeTodoPriority(payload.priority),
+        startDate,
+        startTime,
         dueDate,
         dueTime,
         recurrence,
@@ -669,15 +696,37 @@ export function createWebTodosModule(
         }
       }
 
+      const nextStartDate =
+        payload.startDate !== undefined
+          ? payload.startDate
+            ? normalizeDueDateInput(payload.startDate)
+            : null
+          : (existing.startDate ?? null);
+      const nextStartTime = !nextStartDate
+        ? null
+        : payload.startTime !== undefined
+          ? normalizeDueTimeInput(payload.startTime)
+          : (existing.startTime ?? null);
       const nextDueDate =
         payload.dueDate !== undefined
-          ? payload.dueDate?.trim() || null
+          ? payload.dueDate
+            ? normalizeDueDateInput(payload.dueDate)
+            : null
           : (existing.dueDate ?? null);
       const nextDueTime = !nextDueDate
         ? null
         : payload.dueTime !== undefined
           ? normalizeDueTimeInput(payload.dueTime)
           : (existing.dueTime ?? null);
+      const scheduleErr = validateScheduleWindow({
+        startDate: nextStartDate,
+        startTime: nextStartTime,
+        dueDate: nextDueDate,
+        dueTime: nextDueTime
+      });
+      if (scheduleErr) {
+        throw new Error(scheduleErr);
+      }
       const nextRecurrence =
         payload.recurrence !== undefined
           ? normalizeTodoRecurrence(payload.recurrence)
@@ -691,6 +740,8 @@ export function createWebTodosModule(
         priority: payload.priority !== undefined
           ? normalizeTodoPriority(payload.priority)
           : normalizeTodoPriority(existing.priority),
+        startDate: nextStartDate,
+        startTime: nextStartTime,
         dueDate: nextDueDate,
         dueTime: nextDueTime,
         recurrence: nextRecurrence,

@@ -2,7 +2,7 @@
   "name": "tidydesk",
   "private": true,
   "type": "module",
-  "version": "0.0.13",
+  "version": "0.0.14",
   "repository": {
     "type": "git",
     "url": "https://github.com/tanzanite2025/TidyDesk.git"
@@ -31,6 +31,7 @@
     "tauri:manifest": "node scripts/generate-tauri-latest-json.cjs",
     "tauri:build": "npm run tauri:bundle && npm run tauri:manifest",
     "tauri:release": "npm run tauri:build",
+    "server:stage": "node scripts/package-sync-server.cjs --stage-only",
     "server:package": "node scripts/package-sync-server.cjs",
     "test:web": "vitest run src",
     "test:e2e:install": "npm install --prefix e2e-tests",

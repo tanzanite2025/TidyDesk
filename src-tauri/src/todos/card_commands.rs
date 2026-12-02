@@ -6,11 +6,12 @@ use super::model::{
     advance_due_date_by_recurrence, build_recurring_followup_card, bump_card_revision,
     card_has_attachment_id, column_position_for_insert, column_position_for_prepend,
     create_todo_id, current_local_date_and_hm, find_fallback_cover_id, find_todo_card_index,
-    insert_card_order, merge_subtask_inputs_preserving_attachments, normalize_optional_actor_text,
-    normalize_subtasks_from_inputs, normalize_todo_tags, parse_todo_due_date_input,
-    parse_todo_due_time_input, parse_todo_priority_input, parse_todo_recurrence_input,
-    prepend_card_order, remove_card_from_orders, safe_todo_title, todo_board_id, todo_column_ids,
-    todo_counts, CreateTodoCardPayload, MoveTodoCardPayload, UpdateTodoCardPayload,
+    format_hm_minutes, insert_card_order, merge_subtask_inputs_preserving_attachments,
+    normalize_optional_actor_text, normalize_subtasks_from_inputs, normalize_todo_tags,
+    parse_todo_due_date_input, parse_todo_due_time_input, parse_todo_priority_input,
+    parse_todo_recurrence_input, prepend_card_order, remove_card_from_orders,
+    resolve_create_start_schedule, safe_todo_title, todo_board_id, todo_column_ids, todo_counts,
+    validate_schedule_window, CreateTodoCardPayload, MoveTodoCardPayload, UpdateTodoCardPayload,
 };
 use super::store::{
     delete_todo_card_in_db, enrich_card_detail_view, insert_todo_card_in_db,
@@ -223,12 +224,26 @@ pub async fn todos_create_card(
                 .map(parse_todo_priority_input)
                 .transpose()?
                 .unwrap_or("normal");
+            let (today_iso, now_minutes) = current_local_date_and_hm();
+            let now_hm = format_hm_minutes(now_minutes);
+            let (start_date, start_time) = resolve_create_start_schedule(
+                payload.start_date.as_deref(),
+                payload.start_time.as_deref(),
+                &today_iso,
+                &now_hm,
+            )?;
             let due_date = parse_todo_due_date_input(payload.due_date.as_deref())?;
             let due_time = if due_date.is_some() {
                 parse_todo_due_time_input(payload.due_time.as_deref())?
             } else {
                 None
             };
+            validate_schedule_window(
+                start_date.as_deref(),
+                start_time.as_deref(),
+                due_date.as_deref(),
+                due_time.as_deref(),
+            )?;
             let recurrence = parse_todo_recurrence_input(payload.recurrence.as_deref())?;
             let assignee_id = normalize_optional_actor_text(payload.assignee_id.as_deref(), 80);
             let assignee_name = if assignee_id.is_some() {
@@ -253,6 +268,8 @@ pub async fn todos_create_card(
                 "columnId": column_id,
                 "title": title,
                 "priority": priority,
+                "startDate": start_date,
+                "startTime": start_time,
                 "dueDate": due_date,
                 "dueTime": due_time,
                 "recurrence": recurrence,
@@ -374,6 +391,26 @@ pub async fn todos_update_card(
                 let next_priority = parse_todo_priority_input(raw_priority)?;
                 index["cards"][card_index]["priority"] = json!(next_priority);
             }
+            if let Some(raw_start) = payload.start_date.as_deref() {
+                let next_start = parse_todo_due_date_input(Some(raw_start))?;
+                if next_start.is_none() {
+                    index["cards"][card_index]["startTime"] = Value::Null;
+                }
+                index["cards"][card_index]["startDate"] =
+                    next_start.map(|v| json!(v)).unwrap_or(Value::Null);
+            }
+            if let Some(raw_start_time) = payload.start_time.as_deref() {
+                let has_start_date = index["cards"][card_index]["startDate"]
+                    .as_str()
+                    .is_some_and(|v| !v.trim().is_empty());
+                let next_start_time = if has_start_date {
+                    parse_todo_due_time_input(Some(raw_start_time))?
+                } else {
+                    None
+                };
+                index["cards"][card_index]["startTime"] =
+                    next_start_time.map(|v| json!(v)).unwrap_or(Value::Null);
+            }
             if let Some(raw_due) = payload.due_date.as_deref() {
                 let next_due = parse_todo_due_date_input(Some(raw_due))?;
                 if next_due.is_none() {
@@ -394,6 +431,12 @@ pub async fn todos_update_card(
                 index["cards"][card_index]["dueTime"] =
                     next_time.map(|v| json!(v)).unwrap_or(Value::Null);
             }
+            validate_schedule_window(
+                index["cards"][card_index]["startDate"].as_str(),
+                index["cards"][card_index]["startTime"].as_str(),
+                index["cards"][card_index]["dueDate"].as_str(),
+                index["cards"][card_index]["dueTime"].as_str(),
+            )?;
             if let Some(raw_recurrence) = payload.recurrence.as_deref() {
                 let next_rec = parse_todo_recurrence_input(Some(raw_recurrence))?;
                 index["cards"][card_index]["recurrence"] = json!(next_rec);

@@ -1,10 +1,10 @@
 services:
   sync-api:
-    image: node:22-alpine
-    working_dir: /app
-    command: ["node", "src/index.mjs"]
+    # 默认直接从 GitHub Container Registry 拉取双架构镜像（linux/amd64 + linux/arm64），零源码依赖一键启动
+    # 如需固定特定版本，可设置环境变量 TIDYDESK_IMAGE=ghcr.io/tanzanite2025/tidydesk-sync:v0.0.13
+    image: ${TIDYDESK_IMAGE:-ghcr.io/tanzanite2025/tidydesk-sync:latest}
     ports:
-      - "8787:8787"
+      - "${PORT:-8787}:8787"
     environment:
       HOST: "0.0.0.0"
       PORT: "8787"
@@ -16,11 +16,17 @@ services:
       # TIDYDESK_MINIO_BUCKET: "tidydesk-blobs"
       # TIDYDESK_MINIO_ACCESS_KEY: "tidydesk"
       # TIDYDESK_MINIO_SECRET_KEY: "change-me-in-production"
-      # 生产环境请配置严格 Token 映射，示例：{"alice":"replace-strong-token"}
+      # 生产环境建议按需关闭匿名自助注册，或配置严格静态 Token 映射
+      # TIDYDESK_ALLOW_REGISTER: "false"
       # TIDYDESK_SYNC_TOKENS: '{"alice":"secret-token"}'
     volumes:
-      - ./:/app:ro
       - tidydesk_sync_data:/data/sync
+    healthcheck:
+      test: ["CMD", "node", "src/healthcheck.mjs"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
 
   postgres:
@@ -31,8 +37,13 @@ services:
       POSTGRES_PASSWORD: change-me-in-production
     volumes:
       - tidydesk_pg:/var/lib/postgresql/data
-      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tidydesk -d tidydesk"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     profiles: ["prod-db"]
+    restart: unless-stopped
 
   minio:
     image: minio/minio:latest
@@ -43,6 +54,7 @@ services:
     volumes:
       - tidydesk_minio:/data
     profiles: ["prod-db"]
+    restart: unless-stopped
 
 volumes:
   tidydesk_sync_data:

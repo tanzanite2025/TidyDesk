@@ -5,7 +5,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
-import { createSyncServer } from '../src/index.mjs';
+import { createSyncServer, installGracefulShutdown } from '../src/index.mjs';
+import { resolveDefaultDataDir, resolveDefaultWebDistDir } from '../src/fs_utils.mjs';
 
 let baseUrl = '';
 let srv = null;
@@ -1380,5 +1381,60 @@ test('cardComment incremental sync enforces anti-spoofing, mentions extraction, 
       await new Promise(resolve => srv.server.close(resolve));
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('shared server path resolution, health payload, and graceful SIGTERM shutdown behave cleanly', async () => {
+  const pkgRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tidydesk-pkg-paths-'));
+  const repoCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'tidydesk-repo-cwd-'));
+  try {
+    fs.mkdirSync(path.join(repoCwd, 'server', 'src'), { recursive: true });
+    assert.equal(
+      resolveDefaultDataDir(pkgRoot, repoCwd, { TIDYDESK_DATA_DIR: '/data/custom-sync' }),
+      path.resolve('/data/custom-sync')
+    );
+    assert.equal(
+      resolveDefaultDataDir(pkgRoot, repoCwd, {}),
+      path.resolve(repoCwd, 'server', 'data')
+    );
+    assert.equal(resolveDefaultDataDir(pkgRoot, pkgRoot, {}), path.join(pkgRoot, 'data'));
+
+    fs.mkdirSync(path.join(pkgRoot, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(pkgRoot, 'dist', 'index.html'), '<html></html>', 'utf8');
+    assert.equal(resolveDefaultWebDistDir(pkgRoot, pkgRoot, {}), path.join(pkgRoot, 'dist'));
+
+    const srvDir = path.join(pkgRoot, 'live-data');
+    const created = createSyncServer({ dataDir: srvDir, allowAnyDevToken: true });
+    await new Promise(resolve => created.server.listen(0, '127.0.0.1', resolve));
+    const addr = created.server.address();
+    const health = await (await fetch(`http://127.0.0.1:${addr.port}/health`)).json();
+    assert.equal(health.ok, true);
+    assert.equal(health.storeDriver, 'sqlite');
+
+    let storageClosedCalls = 0;
+    let exitCode = null;
+    let resolveExit;
+    const exited = new Promise(resolve => {
+      resolveExit = resolve;
+    });
+    const controller = installGracefulShutdown(created.server, {
+      closeStorage: async () => {
+        storageClosedCalls += 1;
+        await created.closeStorage();
+      },
+      onExit: code => {
+        exitCode = code;
+        resolveExit();
+      }
+    });
+    controller.trigger('SIGTERM');
+    controller.trigger('SIGINT'); // Idempotent guard
+    await exited;
+    controller.detach();
+    assert.equal(exitCode, 0);
+    assert.equal(storageClosedCalls, 1);
+  } finally {
+    fs.rmSync(pkgRoot, { recursive: true, force: true });
+    fs.rmSync(repoCwd, { recursive: true, force: true });
   }
 });

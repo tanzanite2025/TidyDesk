@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-import path from 'node:path';
 import { createServerStorage } from './storage_factory.mjs';
+import { resolveDefaultDataDir, resolveServerPackageDir } from './fs_utils.mjs';
+
+const SERVER_PACKAGE_DIR = resolveServerPackageDir(import.meta.url);
 
 function parseArgs(argv) {
   const positional = [];
@@ -51,7 +53,7 @@ async function main() {
     process.exit(cmd ? 0 : 1);
   }
 
-  const dataDir = process.env.TIDYDESK_DATA_DIR || path.resolve(process.cwd(), 'server', 'data');
+  const dataDir = resolveDefaultDataDir(SERVER_PACKAGE_DIR);
   const storage = createServerStorage(dataDir, {
     driver: typeof flags.driver === 'string' ? flags.driver : undefined
   });
