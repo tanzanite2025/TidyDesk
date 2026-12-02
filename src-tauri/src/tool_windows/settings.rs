@@ -6,6 +6,7 @@ use super::{
 use crate::shell::{
     ensure_window_in_available_monitors, settings_window_bounds, shell_snapshot,
     update_active_module, webview_url_for_mode, with_window_build_lock, ShellState,
+    SETTINGS_MIN_LOGICAL_HEIGHT, SETTINGS_MIN_LOGICAL_WIDTH,
 };
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindowBuilder};
 
@@ -27,8 +28,12 @@ fn ensure_settings_window(app: &AppHandle) -> Result<(), String> {
         .title("TidyDesk 设置")
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .resizable(true)
-        .min_inner_size(500.0, 580.0)
+        .min_inner_size(
+            SETTINGS_MIN_LOGICAL_WIDTH as f64,
+            SETTINGS_MIN_LOGICAL_HEIGHT as f64,
+        )
         .visible(false)
         .build()
         .map_err(|err| err.to_string())?;
@@ -65,8 +70,8 @@ pub fn show_or_toggle_settings_window_sync(
     ensure_window_in_available_monitors(
         app,
         SETTINGS_WINDOW_LABEL,
-        500,
-        580,
+        SETTINGS_MIN_LOGICAL_WIDTH,
+        SETTINGS_MIN_LOGICAL_HEIGHT,
         settings_window_bounds(app)?,
     )?;
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {

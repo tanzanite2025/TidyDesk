@@ -552,13 +552,29 @@ impl HttpSyncClient {
         }
     }
 
+    pub(crate) fn classify_upload_status(
+        status: reqwest::StatusCode,
+        message: String,
+    ) -> SyncUploadError {
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            SyncUploadError::Auth(message)
+        } else if status.is_client_error()
+            && status != reqwest::StatusCode::REQUEST_TIMEOUT
+            && status != reqwest::StatusCode::TOO_MANY_REQUESTS
+        {
+            SyncUploadError::Permanent(message)
+        } else {
+            SyncUploadError::Transient(message)
+        }
+    }
+
     async fn presign_media_with_options(
         &self,
         sha256: &str,
         mime_type: &str,
         file_name: Option<&str>,
         kind: Option<&str>,
-    ) -> Result<PresignMediaResponse, String> {
+    ) -> Result<PresignMediaResponse, SyncUploadError> {
         let url = self.resolve_workspace_url("/api/v1/media/presign");
         let mut body = serde_json::Map::new();
         body.insert("sha256".to_string(), json!(sha256));
@@ -575,63 +591,80 @@ impl HttpSyncClient {
             .json(&Value::Object(body))
             .send()
             .await
-            .map_err(|err| format!("媒体秒传预检请求失败: {err}"))?;
+            .map_err(|err| SyncUploadError::Transient(format!("媒体秒传预检请求失败: {err}")))?;
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
-            return Err(format!("媒体预检失败 ({status}): {text}"));
+            return Err(Self::classify_upload_status(
+                status,
+                format!("媒体预检失败 ({status}): {text}"),
+            ));
         }
         resp.json::<PresignMediaResponse>()
             .await
-            .map_err(|err| format!("解析媒体预检响应失败: {err}"))
+            .map_err(|err| SyncUploadError::Transient(format!("解析媒体预检响应失败: {err}")))
     }
 
-    pub async fn presign_media(
+    pub(crate) async fn presign_media(
         &self,
         sha256: &str,
         mime_type: &str,
-    ) -> Result<PresignMediaResponse, String> {
+    ) -> Result<PresignMediaResponse, SyncUploadError> {
         self.presign_media_with_options(sha256, mime_type, None, None)
             .await
     }
 
-    pub async fn presign_file_media(
+    pub(crate) async fn presign_file_media(
         &self,
         sha256: &str,
         mime_type: &str,
         file_name: &str,
-    ) -> Result<PresignMediaResponse, String> {
+    ) -> Result<PresignMediaResponse, SyncUploadError> {
         self.presign_media_with_options(sha256, mime_type, Some(file_name), Some("file"))
             .await
     }
 
-    pub async fn upload_blob(
+    pub(crate) async fn upload_blob(
         &self,
         path_or_url: &str,
         bytes: Vec<u8>,
         sha256: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), SyncUploadError> {
         let url = self.resolve_workspace_url(path_or_url);
         let resp = self
             .apply_auth(self.client.put(&url))
+            .timeout(Duration::from_secs(180))
             .header("x-tidydesk-sha256", sha256)
             .body(bytes)
             .send()
             .await
-            .map_err(|err| format!("上传附件二进制失败: {err}"))?;
+            .map_err(|err| SyncUploadError::Transient(format!("上传附件二进制失败: {err}")))?;
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
-            return Err(format!("上传附件失败 ({status}): {text}"));
+            return Err(Self::classify_upload_status(
+                status,
+                format!("上传附件失败 ({status}): {text}"),
+            ));
         }
         Ok(())
     }
+}
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SyncUploadError {
+    Auth(String),
+    Permanent(String),
+    Transient(String),
+}
+
+impl HttpSyncClient {
     pub async fn download_blob(&self, kind: &str, key: &str) -> Result<Vec<u8>, String> {
         let safe_key = key.trim().trim_start_matches('/');
         let url = self.resolve_workspace_url(&format!("/api/v1/media/blob/{kind}/{safe_key}"));
         let resp = self
             .apply_auth(self.client.get(&url))
+            .timeout(Duration::from_secs(180))
             .send()
             .await
             .map_err(|err| format!("下载附件失败: {err}"))?;

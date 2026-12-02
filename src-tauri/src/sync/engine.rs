@@ -1,4 +1,4 @@
-use super::http_transport::HttpSyncClient;
+use super::http_transport::{HttpSyncClient, SyncUploadError};
 use super::outbox::{
     read_outbox_entries, remove_acked_outbox_entries, OutboxEntityKind, OutboxEntry,
     OutboxOperation,
@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
@@ -27,6 +28,44 @@ pub struct SyncExecutionReport {
     pub conflicts_count: usize,
     pub remaining_pending: usize,
     pub fetched_thumbs: usize,
+    pub isolated_attachments: usize,
+    pub skipped_attachments: usize,
+}
+
+struct AttachmentSyncOutcome {
+    uploaded_blobs: HashMap<String, (String, String)>,
+    poison_ack_keys: Vec<(OutboxEntityKind, String, String)>,
+    deferred_attachment_ids: HashSet<String>,
+}
+
+fn read_local_blob_classified(path: &Path, label: &str) -> Result<Vec<u8>, SyncUploadError> {
+    fs::read(path).map_err(|err| {
+        let msg = format!("读取{label} {} 失败: {err}", path.display());
+        if err.kind() == std::io::ErrorKind::NotFound {
+            SyncUploadError::Permanent(msg)
+        } else {
+            SyncUploadError::Transient(msg)
+        }
+    })
+}
+
+fn partition_push_entries(
+    entries: Vec<OutboxEntry>,
+    poison_ids: &HashSet<String>,
+    deferred_ids: &HashSet<String>,
+) -> Vec<OutboxEntry> {
+    entries
+        .into_iter()
+        .filter(|entry| {
+            if entry.entity_kind == OutboxEntityKind::Attachment
+                && entry.operation == OutboxOperation::Upsert
+            {
+                return !poison_ids.contains(&entry.entity_id)
+                    && !deferred_ids.contains(&entry.entity_id);
+            }
+            true
+        })
+        .collect()
 }
 
 fn enrich_attachment_array_remote_keys(
@@ -74,89 +113,126 @@ fn enrich_card_outbox_media_keys(
     }
 }
 
+async fn upload_single_attachment_entry(
+    app: &AppHandle,
+    client: &HttpSyncClient,
+    entry: &OutboxEntry,
+) -> Result<(String, String), SyncUploadError> {
+    let att_id = &entry.entity_id;
+    let card_id = entry.payload["cardId"].as_str().ok_or_else(|| {
+        SyncUploadError::Permanent(format!("附件 {att_id} 缺少 cardId，无法同步上传"))
+    })?;
+    let sha256 = entry.payload["sha256"].as_str().ok_or_else(|| {
+        SyncUploadError::Permanent(format!("附件 {att_id} 缺少 sha256 摘要，无法同步上传"))
+    })?;
+    let att_kind = entry.payload["kind"].as_str().unwrap_or("image");
+    let file_name = entry.payload["fileName"]
+        .as_str()
+        .ok_or_else(|| SyncUploadError::Permanent(format!("附件 {att_id} 缺少文件名")))?;
+
+    if att_kind == "file" {
+        let mime_type = entry.payload["mimeType"]
+            .as_str()
+            .unwrap_or("application/octet-stream");
+        let original_name = entry.payload["originalName"]
+            .as_str()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(file_name);
+        let presigned = client
+            .presign_file_media(sha256, mime_type, original_name)
+            .await?;
+        let file_key = presigned
+            .file_key
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                SyncUploadError::Transient(format!("服务端未返回文件附件 {att_id} 的上传键"))
+            })?;
+        let file_upload_path = presigned
+            .file_upload_path
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                SyncUploadError::Transient(format!("服务端未返回文件附件 {att_id} 的上传地址"))
+            })?;
+        if !presigned.deduplicated {
+            let dir = card_attachments_dir(app, card_id).map_err(SyncUploadError::Transient)?;
+            let local_path = dir.join(file_name);
+            let file_bytes = read_local_blob_classified(&local_path, "本地文件附件")?;
+            client
+                .upload_blob(&file_upload_path, file_bytes, sha256)
+                .await?;
+        }
+        return Ok((String::new(), file_key));
+    }
+
+    let mime_type = entry.payload["mimeType"].as_str().unwrap_or("image/png");
+    let thumb_name = entry.payload["thumbFileName"].as_str().unwrap_or("");
+    let presigned = client.presign_media(sha256, mime_type).await?;
+    if !presigned.deduplicated {
+        let dir = card_attachments_dir(app, card_id).map_err(SyncUploadError::Transient)?;
+        if !thumb_name.is_empty() {
+            let thumb_path = dir.join(thumb_name);
+            if thumb_path.is_file() {
+                let thumb_bytes = read_local_blob_classified(&thumb_path, "本地缩略图")?;
+                client
+                    .upload_blob(&presigned.thumb_upload_path, thumb_bytes, sha256)
+                    .await?;
+            }
+        }
+        let orig_path = dir.join(file_name);
+        let orig_bytes = read_local_blob_classified(&orig_path, "本地原图")?;
+        client
+            .upload_blob(&presigned.original_upload_path, orig_bytes, sha256)
+            .await?;
+    }
+    Ok((presigned.thumb_key, presigned.original_key))
+}
+
 async fn upload_pending_attachments(
     app: &AppHandle,
     client: &HttpSyncClient,
     entries: &[OutboxEntry],
-) -> Result<HashMap<String, (String, String)>, String> {
-    let mut uploaded = HashMap::new();
+) -> Result<AttachmentSyncOutcome, String> {
+    let mut uploaded_blobs = HashMap::new();
+    let mut poison_ack_keys = Vec::new();
+    let mut deferred_attachment_ids = HashSet::new();
+
     for entry in entries {
         if entry.entity_kind != OutboxEntityKind::Attachment
             || entry.operation != OutboxOperation::Upsert
         {
             continue;
         }
-        let att_id = entry.entity_id.clone();
-        let card_id = entry.payload["cardId"]
-            .as_str()
-            .ok_or_else(|| format!("附件 {att_id} 缺少 cardId，无法同步上传"))?;
-        let sha256 = entry.payload["sha256"]
-            .as_str()
-            .ok_or_else(|| format!("附件 {att_id} 缺少 sha256 摘要，无法同步上传"))?;
-        let att_kind = entry.payload["kind"].as_str().unwrap_or("image");
-        let file_name = entry.payload["fileName"]
-            .as_str()
-            .ok_or_else(|| format!("附件 {att_id} 缺少文件名"))?;
-
-        if att_kind == "file" {
-            let mime_type = entry.payload["mimeType"]
-                .as_str()
-                .unwrap_or("application/octet-stream");
-            let original_name = entry.payload["originalName"]
-                .as_str()
-                .filter(|v| !v.trim().is_empty())
-                .unwrap_or(file_name);
-            let presigned = client
-                .presign_file_media(sha256, mime_type, original_name)
-                .await?;
-            let file_key = presigned
-                .file_key
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| format!("服务端未返回文件附件 {att_id} 的上传键"))?;
-            let file_upload_path = presigned
-                .file_upload_path
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| format!("服务端未返回文件附件 {att_id} 的上传地址"))?;
-            if !presigned.deduplicated {
-                let dir = card_attachments_dir(app, card_id)?;
-                let local_path = dir.join(file_name);
-                let file_bytes = fs::read(&local_path).map_err(|err| {
-                    format!("读取本地文件附件 {} 失败: {err}", local_path.display())
-                })?;
-                client
-                    .upload_blob(&file_upload_path, file_bytes, sha256)
-                    .await?;
+        match upload_single_attachment_entry(app, client, entry).await {
+            Ok(keys) => {
+                uploaded_blobs.insert(entry.entity_id.clone(), keys);
             }
-            uploaded.insert(att_id, (String::new(), file_key));
-            continue;
-        }
-
-        let mime_type = entry.payload["mimeType"].as_str().unwrap_or("image/png");
-        let thumb_name = entry.payload["thumbFileName"].as_str().unwrap_or("");
-
-        let presigned = client.presign_media(sha256, mime_type).await?;
-        if !presigned.deduplicated {
-            let dir = card_attachments_dir(app, card_id)?;
-            if !thumb_name.is_empty() {
-                let thumb_path = dir.join(thumb_name);
-                if thumb_path.is_file() {
-                    let thumb_bytes = fs::read(&thumb_path)
-                        .map_err(|err| format!("读取本地缩略图失败: {err}"))?;
-                    client
-                        .upload_blob(&presigned.thumb_upload_path, thumb_bytes, sha256)
-                        .await?;
-                }
+            Err(SyncUploadError::Auth(msg)) => return Err(msg),
+            Err(SyncUploadError::Permanent(msg)) => {
+                eprintln!(
+                    "[TIDYDESK][SYNC] Isolating permanent poison attachment {} from outbox: {msg}",
+                    entry.entity_id
+                );
+                poison_ack_keys.push((
+                    OutboxEntityKind::Attachment,
+                    entry.entity_id.clone(),
+                    entry.updated_at.clone(),
+                ));
             }
-            let orig_path = dir.join(file_name);
-            let orig_bytes = fs::read(&orig_path)
-                .map_err(|err| format!("读取本地原图 {} 失败: {err}", orig_path.display()))?;
-            client
-                .upload_blob(&presigned.original_upload_path, orig_bytes, sha256)
-                .await?;
+            Err(SyncUploadError::Transient(msg)) => {
+                eprintln!(
+                    "[TIDYDESK][SYNC] Deferring transient attachment upload {} for next sync: {msg}",
+                    entry.entity_id
+                );
+                deferred_attachment_ids.insert(entry.entity_id.clone());
+            }
         }
-        uploaded.insert(att_id, (presigned.thumb_key, presigned.original_key));
     }
-    Ok(uploaded)
+
+    Ok(AttachmentSyncOutcome {
+        uploaded_blobs,
+        poison_ack_keys,
+        deferred_attachment_ids,
+    })
 }
 
 async fn prefetch_missing_thumbnails(
@@ -215,11 +291,24 @@ pub async fn execute_account_sync(app: &AppHandle) -> Result<SyncExecutionReport
 
     let client =
         HttpSyncClient::new(endpoint, user_id, &token)?.with_workspace(&session.workspace_id)?;
-    let mut entries = read_outbox_entries(app)?;
-    let uploaded_blobs = upload_pending_attachments(app, &client, &entries).await?;
-    enrich_card_outbox_media_keys(&mut entries, &uploaded_blobs);
+    let entries = read_outbox_entries(app)?;
+    let attachment_outcome = upload_pending_attachments(app, &client, &entries).await?;
+    let uploaded_blobs = attachment_outcome.uploaded_blobs;
+    let isolated_attachments = attachment_outcome.poison_ack_keys.len();
+    let skipped_attachments = attachment_outcome.deferred_attachment_ids.len();
+    let poison_ids: HashSet<String> = attachment_outcome
+        .poison_ack_keys
+        .iter()
+        .map(|(_, id, _)| id.clone())
+        .collect();
+    let mut push_entries = partition_push_entries(
+        entries,
+        &poison_ids,
+        &attachment_outcome.deferred_attachment_ids,
+    );
+    enrich_card_outbox_media_keys(&mut push_entries, &uploaded_blobs);
 
-    let sent_timestamps: HashMap<(String, String), String> = entries
+    let sent_timestamps: HashMap<(String, String), String> = push_entries
         .iter()
         .map(|entry| {
             (
@@ -229,8 +318,8 @@ pub async fn execute_account_sync(app: &AppHandle) -> Result<SyncExecutionReport
         })
         .collect();
 
-    let push_res = client.push_changes(&entries).await?;
-    let mut acked_keys = Vec::new();
+    let push_res = client.push_changes(&push_entries).await?;
+    let mut acked_keys = attachment_outcome.poison_ack_keys;
     for ack in &push_res.acked {
         if let Some(ts) =
             sent_timestamps.get(&(format!("{:?}", ack.entity_kind), ack.entity_id.clone()))
@@ -347,7 +436,32 @@ pub async fn execute_account_sync(app: &AppHandle) -> Result<SyncExecutionReport
         conflicts_count: push_res.conflicts.len(),
         remaining_pending,
         fetched_thumbs,
+        isolated_attachments,
+        skipped_attachments,
     })
+}
+
+const BLOB_DOWNLOAD_RECV_TIMEOUT_SECS: u64 = 180;
+const MAX_TRACKED_DOWNLOAD_LOCKS: usize = 256;
+
+static INFLIGHT_BLOB_DOWNLOADS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn prune_idle_download_locks(map: &mut HashMap<String, Arc<Mutex<()>>>) {
+    if map.len() >= MAX_TRACKED_DOWNLOAD_LOCKS {
+        map.retain(|_, lock| Arc::strong_count(lock) > 1);
+    }
+}
+
+fn acquire_blob_download_lock(dedup_key: &str) -> Arc<Mutex<()>> {
+    let registry = INFLIGHT_BLOB_DOWNLOADS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = registry.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(existing) = map.get(dedup_key) {
+        return Arc::clone(existing);
+    }
+    prune_idle_download_locks(&mut map);
+    let created = Arc::new(Mutex::new(()));
+    map.insert(dedup_key.to_string(), Arc::clone(&created));
+    created
 }
 
 /// Download and atomically cache a missing attachment blob from sync server, returning explicit errors.
@@ -369,6 +483,17 @@ pub fn download_and_cache_todo_attachment(
     let (blob_kind, remote_key, cache_path) = find_remote_attachment_blob(app, card_id, file_name)?
         .ok_or_else(|| "该附件尚未上传到云端，无法下载".to_string())?;
 
+    let dedup_key = format!("{user_id}:{workspace_id}:{card_id}:{file_name}");
+    let key_lock = acquire_blob_download_lock(&dedup_key);
+    let _inflight_guard = key_lock.lock().unwrap_or_else(|poison| poison.into_inner());
+
+    // Another concurrent caller may have populated the local cache while we waited on the key lock.
+    if cache_path.is_file() {
+        if let Ok(cached) = fs::read(&cache_path) {
+            return Ok(cached);
+        }
+    }
+
     let (tx, rx) = std::sync::mpsc::channel();
     tauri::async_runtime::spawn(async move {
         let res = async {
@@ -381,7 +506,9 @@ pub fn download_and_cache_todo_attachment(
     });
 
     let bytes = rx
-        .recv_timeout(std::time::Duration::from_secs(30))
+        .recv_timeout(std::time::Duration::from_secs(
+            BLOB_DOWNLOAD_RECV_TIMEOUT_SECS,
+        ))
         .map_err(|_| "下载云端附件超时，请检查网络连接".to_string())??;
     write_blob_atomically(&cache_path, &bytes)?;
     Ok(bytes)
@@ -394,4 +521,113 @@ pub fn try_lazy_fetch_todo_attachment(
     file_name: &str,
 ) -> Option<Vec<u8>> {
     download_and_cache_todo_attachment(app, card_id, file_name).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poison_attachment_partition_excludes_broken_and_deferred_but_keeps_healthy_and_cards() {
+        let entries = vec![
+            OutboxEntry {
+                entity_kind: OutboxEntityKind::Attachment,
+                entity_id: "att-poison".to_string(),
+                operation: OutboxOperation::Upsert,
+                payload: json!({ "cardId": "c1" }),
+                actor_id: "u1".to_string(),
+                updated_at: "100".to_string(),
+            },
+            OutboxEntry {
+                entity_kind: OutboxEntityKind::Attachment,
+                entity_id: "att-deferred".to_string(),
+                operation: OutboxOperation::Upsert,
+                payload: json!({ "cardId": "c1" }),
+                actor_id: "u1".to_string(),
+                updated_at: "101".to_string(),
+            },
+            OutboxEntry {
+                entity_kind: OutboxEntityKind::Attachment,
+                entity_id: "att-ok".to_string(),
+                operation: OutboxOperation::Upsert,
+                payload: json!({ "cardId": "c2" }),
+                actor_id: "u1".to_string(),
+                updated_at: "102".to_string(),
+            },
+            OutboxEntry {
+                entity_kind: OutboxEntityKind::Attachment,
+                entity_id: "att-delete".to_string(),
+                operation: OutboxOperation::Delete,
+                payload: json!({ "cardId": "c3" }),
+                actor_id: "u1".to_string(),
+                updated_at: "103".to_string(),
+            },
+            OutboxEntry {
+                entity_kind: OutboxEntityKind::Card,
+                entity_id: "c1".to_string(),
+                operation: OutboxOperation::Upsert,
+                payload: json!({ "title": "仍需正常同步的卡片" }),
+                actor_id: "u1".to_string(),
+                updated_at: "104".to_string(),
+            },
+        ];
+
+        let poison_ids = HashSet::from(["att-poison".to_string()]);
+        let deferred_ids = HashSet::from(["att-deferred".to_string()]);
+        let kept = partition_push_entries(entries, &poison_ids, &deferred_ids);
+        let kept_ids: Vec<String> = kept.into_iter().map(|e| e.entity_id).collect();
+        assert_eq!(kept_ids, vec!["att-ok", "att-delete", "c1"]);
+    }
+
+    #[test]
+    fn missing_local_blob_and_http_status_classification_distinguish_poison_from_transient() {
+        let missing = read_local_blob_classified(
+            Path::new("Z:/nonexistent_tidydesk_path_12345/missing.pdf"),
+            "本地文件附件",
+        );
+        assert!(matches!(missing, Err(SyncUploadError::Permanent(_))));
+
+        assert!(matches!(
+            HttpSyncClient::classify_upload_status(reqwest::StatusCode::UNAUTHORIZED, "401".into()),
+            SyncUploadError::Auth(_)
+        ));
+        assert!(matches!(
+            HttpSyncClient::classify_upload_status(
+                reqwest::StatusCode::PAYLOAD_TOO_LARGE,
+                "413".into()
+            ),
+            SyncUploadError::Permanent(_)
+        ));
+        assert!(matches!(
+            HttpSyncClient::classify_upload_status(
+                reqwest::StatusCode::TOO_MANY_REQUESTS,
+                "429".into()
+            ),
+            SyncUploadError::Transient(_)
+        ));
+        assert!(matches!(
+            HttpSyncClient::classify_upload_status(reqwest::StatusCode::BAD_GATEWAY, "502".into()),
+            SyncUploadError::Transient(_)
+        ));
+    }
+
+    #[test]
+    fn inflight_download_lock_dedups_same_key_and_prunes_idle_entries() {
+        let a1 = acquire_blob_download_lock("u1:default:c1:report.pdf");
+        let a2 = acquire_blob_download_lock("u1:default:c1:report.pdf");
+        let b1 = acquire_blob_download_lock("u1:default:c2:report.pdf");
+        assert!(Arc::ptr_eq(&a1, &a2));
+        assert!(!Arc::ptr_eq(&a1, &b1));
+
+        let mut fake_map = HashMap::new();
+        for idx in 0..MAX_TRACKED_DOWNLOAD_LOCKS {
+            fake_map.insert(format!("idle-{idx}"), Arc::new(Mutex::new(())));
+        }
+        let held = Arc::new(Mutex::new(()));
+        fake_map.insert("active-held".to_string(), Arc::clone(&held));
+
+        prune_idle_download_locks(&mut fake_map);
+        assert_eq!(fake_map.len(), 1);
+        assert!(fake_map.contains_key("active-held"));
+    }
 }

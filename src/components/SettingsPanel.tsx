@@ -121,8 +121,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, variant =
       <div
         className={
           isWindow
-            ? 'flex h-full w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6fb] text-slate-800 shadow-2xl'
-            : 'flex max-h-[90vh] w-[480px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6fb] text-slate-800 shadow-2xl'
+            ? 'flex h-full w-full flex-col bg-[#f4f6fb] text-slate-800'
+            : 'flex max-h-[90vh] w-[480px] flex-col overflow-hidden rounded-xl border border-slate-300 bg-[#f4f6fb] text-slate-800 shadow-2xl'
         }
       >
         <div

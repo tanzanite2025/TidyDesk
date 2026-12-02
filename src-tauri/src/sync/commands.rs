@@ -91,17 +91,23 @@ pub async fn sync_run_once(app: AppHandle) -> Result<SyncStatusSnapshot, String>
 
     let report = execute_account_sync(&app).await?;
 
+    let conflict_note = if report.conflicts_count > 0 {
+        format!("（已自动保留 {} 处冲突副本）", report.conflicts_count)
+    } else {
+        String::new()
+    };
+    let attachment_note = match (report.isolated_attachments, report.skipped_attachments) {
+        (0, 0) => String::new(),
+        (iso, skp) => format!("（隔离损坏附件 {iso} 个 / 待重试附件 {skp} 个）"),
+    };
     let summary = format!(
-        "同步完成：推送 {} 条、拉取卡片 {} 条 / 便签 {} 条，预取缩略图 {} 张{}，本地余 {} 条待传",
+        "同步完成：推送 {} 条、拉取卡片 {} 条 / 便签 {} 条，预取缩略图 {} 张{}{}，本地余 {} 条待传",
         report.pushed_count,
         report.pulled_cards,
         report.pulled_notes,
         report.fetched_thumbs,
-        if report.conflicts_count > 0 {
-            format!("（已自动保留 {} 处冲突副本）", report.conflicts_count)
-        } else {
-            String::new()
-        },
+        conflict_note,
+        attachment_note,
         report.remaining_pending
     );
     tauri::async_runtime::spawn_blocking(move || build_status(&app, summary))

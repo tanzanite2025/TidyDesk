@@ -273,10 +273,14 @@ fn ensure_sticky_window(
             .title(format!("便签 - {title_preview}"))
             .decorations(false)
             .transparent(true)
+            .shadow(false)
             .resizable(true)
             .skip_taskbar(true)
             .always_on_top(record.always_on_top)
-            .min_inner_size(MIN_STICKY_WIDTH as f64, MIN_STICKY_HEIGHT as f64)
+            .min_inner_size(
+                MIN_STICKY_WIDTH as f64 + 20.0,
+                MIN_STICKY_HEIGHT as f64 + 20.0,
+            )
             .visible(false)
             .build()
             .map_err(|err| format!("failed to build sticky note window: {err}"))?;
@@ -426,6 +430,16 @@ pub fn handle_quick_notes_deleted(app: &AppHandle, removed_ids: &[String]) {
     }
 }
 
+fn validate_sticky_open_capacity(current_open_count: usize) -> Result<(), String> {
+    if current_open_count >= MAX_RESTORE_STICKY_NOTES {
+        return Err(format!(
+            "桌面同时固定的便签数量已达上限（{} 个），请先收起部分便签后再打开新便签",
+            MAX_RESTORE_STICKY_NOTES
+        ));
+    }
+    Ok(())
+}
+
 pub fn open_sticky_note_sync(app: &AppHandle, note_id: &str) -> Result<StickyNotesState, String> {
     let trimmed_id = note_id.trim();
     if trimmed_id.is_empty() {
@@ -458,6 +472,8 @@ pub fn open_sticky_note_sync(app: &AppHandle, note_id: &str) -> Result<StickyNot
             write_sticky_notes_unlocked(app, &stickies)?;
             return Ok((cloned, StickyNotesState { stickies }));
         }
+
+        validate_sticky_open_capacity(stickies.len())?;
 
         let created = StickyNoteRecord {
             note_id: trimmed_id.to_string(),
@@ -550,4 +566,18 @@ pub async fn sticky_notes_update_options(
     })
     .await
     .map_err(|err| format!("sticky note options task failed: {err}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sticky_open_capacity_allows_up_to_limit_and_rejects_overflow() {
+        assert!(validate_sticky_open_capacity(0).is_ok());
+        assert!(validate_sticky_open_capacity(MAX_RESTORE_STICKY_NOTES - 1).is_ok());
+        let err = validate_sticky_open_capacity(MAX_RESTORE_STICKY_NOTES)
+            .expect_err("reaching max pinned stickies must fail loudly");
+        assert!(err.contains("上限"));
+    }
 }

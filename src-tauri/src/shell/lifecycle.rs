@@ -1,4 +1,7 @@
-use super::bounds::{apply_window_bounds, handle_window_bounds, save_handle_bounds, ShellBounds};
+use super::bounds::{
+    apply_window_bounds, handle_physical_size_for_scale_factor, handle_window_bounds,
+    save_handle_bounds, ShellBounds,
+};
 use super::state::{
     bump_handle_bounds_generation, is_current_handle_bounds_generation, shell_snapshot,
     update_shell_state, with_window_build_lock, ShellState,
@@ -156,6 +159,38 @@ pub fn webview_url_for_mode(mode: &str) -> Result<WebviewUrl, String> {
     }
 }
 
+fn schedule_handle_bounds_save(app_handle: &AppHandle, window_clone: &WebviewWindow) {
+    if window_clone.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let Ok(pos) = window_clone.outer_position() else {
+        return;
+    };
+    let Ok(size) = window_clone.outer_size() else {
+        return;
+    };
+    if pos.x <= -30_000 || pos.y <= -30_000 || size.width < 40 || size.height < 40 {
+        return;
+    }
+    let next_bounds = ShellBounds {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    };
+    let generation = bump_handle_bounds_generation(app_handle, next_bounds);
+    let app_persist = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(HANDLE_BOUNDS_PERSIST_DEBOUNCE_MS));
+        if !is_current_handle_bounds_generation(&app_persist, generation) {
+            return;
+        }
+        if let Err(err) = save_handle_bounds(&app_persist, next_bounds) {
+            eprintln!("[TIDYDESK] Failed to save handle bounds: {err}");
+        }
+    });
+}
+
 fn register_handle_window_lifecycle(app: &AppHandle, window: &WebviewWindow) {
     let state = app.state::<ShellState>();
     if state.handle_events_registered.swap(true, Ordering::AcqRel) {
@@ -164,38 +199,26 @@ fn register_handle_window_lifecycle(app: &AppHandle, window: &WebviewWindow) {
 
     let app_handle = app.clone();
     let window_clone = window.clone();
-    window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Moved(_)) {
-            if window_clone.is_minimized().unwrap_or(false) {
-                return;
-            }
-            let Ok(pos) = window_clone.outer_position() else {
-                return;
-            };
-            let Ok(size) = window_clone.outer_size() else {
-                return;
-            };
-            if pos.x <= -30_000 || pos.y <= -30_000 || size.width < 40 || size.height < 40 {
-                return;
-            }
-            let next_bounds = ShellBounds {
-                x: pos.x,
-                y: pos.y,
-                width: size.width,
-                height: size.height,
-            };
-            let generation = bump_handle_bounds_generation(&app_handle, next_bounds);
-            let app_persist = app_handle.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                std::thread::sleep(Duration::from_millis(HANDLE_BOUNDS_PERSIST_DEBOUNCE_MS));
-                if !is_current_handle_bounds_generation(&app_persist, generation) {
-                    return;
-                }
-                if let Err(err) = save_handle_bounds(&app_persist, next_bounds) {
-                    eprintln!("[TIDYDESK] Failed to save handle bounds: {err}");
-                }
-            });
+    window.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) => {
+            schedule_handle_bounds_save(&app_handle, &window_clone);
         }
+        WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            let (target_w, target_h) = handle_physical_size_for_scale_factor(*scale_factor);
+            let needs_resize = window_clone
+                .outer_size()
+                .map(|sz| sz.width != target_w || sz.height != target_h)
+                .unwrap_or(true);
+            if needs_resize {
+                if let Err(err) = window_clone.set_size(PhysicalSize::new(target_w, target_h)) {
+                    eprintln!(
+                        "[TIDYDESK] Failed to resize handle window on DPI scale change: {err}"
+                    );
+                }
+            }
+            schedule_handle_bounds_save(&app_handle, &window_clone);
+        }
+        _ => {}
     });
 }
 

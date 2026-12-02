@@ -6,6 +6,7 @@ use super::{
 use crate::shell::{
     capture_window_bounds, ensure_window_in_available_monitors, shell_snapshot,
     update_active_module, webview_url_for_mode, with_window_build_lock, ShellState,
+    CAPTURE_MIN_LOGICAL_HEIGHT, CAPTURE_MIN_LOGICAL_WIDTH,
 };
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindowBuilder};
@@ -28,8 +29,12 @@ fn ensure_capture_window(app: &AppHandle) -> Result<(), String> {
         .title("TidyDesk 快捷记录")
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .resizable(true)
-        .min_inner_size(560.0, 520.0)
+        .min_inner_size(
+            CAPTURE_MIN_LOGICAL_WIDTH as f64,
+            CAPTURE_MIN_LOGICAL_HEIGHT as f64,
+        )
         .visible(false)
         .build()
         .map_err(|err| err.to_string())?;
@@ -66,8 +71,8 @@ fn show_or_toggle_capture_window_sync(
     ensure_window_in_available_monitors(
         app,
         CAPTURE_WINDOW_LABEL,
-        560,
-        520,
+        CAPTURE_MIN_LOGICAL_WIDTH,
+        CAPTURE_MIN_LOGICAL_HEIGHT,
         capture_window_bounds(app)?,
     )?;
     if let Some(window) = app.get_webview_window(CAPTURE_WINDOW_LABEL) {

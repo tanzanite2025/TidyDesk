@@ -2,6 +2,7 @@ import React from 'react';
 import { NotebookPen, X } from 'lucide-react';
 import { nativeClient } from '../../native/native-client';
 import { QuickNotesPanel } from '../notes/QuickNotesPanel';
+import { FloatingWindowFrame } from '../shared/FloatingWindowFrame';
 
 /**
  * Standalone floating tool window hosting the Quick Notes editor and card list.
@@ -14,8 +15,8 @@ export const QuickCaptureApp: React.FC = () => {
   };
 
   return (
-    <div
-      className="flex h-screen w-full select-none flex-col overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6fb] text-slate-800 shadow-2xl"
+    <FloatingWindowFrame
+      contentClassName="select-none"
       onKeyDown={event => {
         if (event.key === 'Escape') {
           close();
@@ -54,6 +55,6 @@ export const QuickCaptureApp: React.FC = () => {
       <div className="flex min-h-0 flex-1 p-4">
         <QuickNotesPanel />
       </div>
-    </div>
+    </FloatingWindowFrame>
   );
 };

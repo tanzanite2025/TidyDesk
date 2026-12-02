@@ -1,6 +1,7 @@
 import React from 'react';
 import { SettingsPanel } from '../../components/SettingsPanel';
 import { nativeClient } from '../../native/native-client';
+import { FloatingWindowFrame } from '../shared/FloatingWindowFrame';
 
 /**
  * Standalone floating tool window hosting TidyDesk application settings.
@@ -13,8 +14,8 @@ export const SettingsWindowApp: React.FC = () => {
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden select-none">
+    <FloatingWindowFrame contentClassName="select-none">
       <SettingsPanel variant="window" onClose={close} />
-    </div>
+    </FloatingWindowFrame>
   );
 };

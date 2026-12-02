@@ -6,7 +6,7 @@ use super::{
 use crate::shell::{
     ensure_window_in_available_monitors, flush_dwm_compositor, set_window_dwm_transitions_disabled,
     shell_snapshot, todo_window_bounds, update_active_module, webview_url_for_mode,
-    with_window_build_lock, ShellState,
+    with_window_build_lock, ShellState, TODO_MIN_LOGICAL_HEIGHT, TODO_MIN_LOGICAL_WIDTH,
 };
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -41,7 +41,11 @@ fn ensure_todo_window(app: &AppHandle) -> Result<(), String> {
                 .title("TidyDesk Todos")
                 .decorations(false)
                 .transparent(true)
-                .min_inner_size(760.0, 560.0)
+                .shadow(false)
+                .min_inner_size(
+                    TODO_MIN_LOGICAL_WIDTH as f64,
+                    TODO_MIN_LOGICAL_HEIGHT as f64,
+                )
                 .resizable(true)
                 .visible(false)
                 .build()
@@ -84,8 +88,8 @@ fn show_todo_window(app: &AppHandle, target_card_id: Option<&str>) -> Result<(),
     ensure_window_in_available_monitors(
         app,
         TODO_WINDOW_LABEL,
-        760,
-        560,
+        TODO_MIN_LOGICAL_WIDTH,
+        TODO_MIN_LOGICAL_HEIGHT,
         todo_window_bounds(app)?,
     )?;
     if let Some(window) = app.get_webview_window(TODO_WINDOW_LABEL) {
@@ -122,8 +126,8 @@ pub fn show_todo_window_after_snip(app: &AppHandle) -> Result<(), String> {
     ensure_window_in_available_monitors(
         app,
         TODO_WINDOW_LABEL,
-        760,
-        560,
+        TODO_MIN_LOGICAL_WIDTH,
+        TODO_MIN_LOGICAL_HEIGHT,
         todo_window_bounds(app)?,
     )?;
     if let Some(window) = app.get_webview_window(TODO_WINDOW_LABEL) {

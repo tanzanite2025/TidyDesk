@@ -376,9 +376,26 @@ pub fn settings_window_bounds(app: &AppHandle) -> Result<ShellBounds, String> {
     ))
 }
 
-const HANDLE_LOGICAL_WIDTH: u32 = 114;
-const HANDLE_LOGICAL_HEIGHT: u32 = 140;
-const HANDLE_DEFAULT_RIGHT_MARGIN: u32 = 16;
+const HANDLE_CARD_LOGICAL_WIDTH: u32 = 114;
+const HANDLE_CARD_LOGICAL_HEIGHT: u32 = 140;
+const HANDLE_SHADOW_PADDING: u32 = 14;
+const HANDLE_LOGICAL_WIDTH: u32 = HANDLE_CARD_LOGICAL_WIDTH + HANDLE_SHADOW_PADDING * 2;
+const HANDLE_LOGICAL_HEIGHT: u32 = HANDLE_CARD_LOGICAL_HEIGHT + HANDLE_SHADOW_PADDING * 2;
+const HANDLE_DEFAULT_RIGHT_MARGIN: u32 = 4;
+
+pub const TODO_MIN_LOGICAL_WIDTH: u32 = 780;
+pub const TODO_MIN_LOGICAL_HEIGHT: u32 = 580;
+pub const CAPTURE_MIN_LOGICAL_WIDTH: u32 = 580;
+pub const CAPTURE_MIN_LOGICAL_HEIGHT: u32 = 540;
+pub const SETTINGS_MIN_LOGICAL_WIDTH: u32 = 520;
+pub const SETTINGS_MIN_LOGICAL_HEIGHT: u32 = 600;
+
+pub fn handle_physical_size_for_scale_factor(scale_factor: f64) -> (u32, u32) {
+    (
+        scaled_px(HANDLE_LOGICAL_WIDTH, scale_factor),
+        scaled_px(HANDLE_LOGICAL_HEIGHT, scale_factor),
+    )
+}
 
 pub fn compute_handle_bounds_for_work_area(work_area: WorkAreaMonitor) -> ShellBounds {
     let width =
@@ -507,8 +524,8 @@ mod tests {
             scale_factor: 1.0,
         };
         let h_fhd = compute_handle_bounds_for_work_area(fhd);
-        assert_eq!((h_fhd.width, h_fhd.height), (114, 140));
-        assert_eq!(h_fhd.x + h_fhd.width as i32, 1920 - 16);
+        assert_eq!((h_fhd.width, h_fhd.height), (142, 168));
+        assert_eq!(h_fhd.x + h_fhd.width as i32, 1920 - 4);
 
         let uhd_200 = WorkAreaMonitor {
             bounds: ShellBounds {
@@ -520,8 +537,8 @@ mod tests {
             scale_factor: 2.0,
         };
         let h_uhd = compute_handle_bounds_for_work_area(uhd_200);
-        assert_eq!((h_uhd.width, h_uhd.height), (228, 280));
-        assert_eq!(h_uhd.x + h_uhd.width as i32, 3840 - 32);
+        assert_eq!((h_uhd.width, h_uhd.height), (284, 336));
+        assert_eq!(h_uhd.x + h_uhd.width as i32, 3840 - 8);
     }
 
     #[test]
@@ -554,7 +571,15 @@ mod tests {
         let kept =
             clamp_handle_position_to_monitors(Some(dragged), &[primary, secondary], Some(primary))
                 .expect("clamped handle bounds");
-        assert_eq!(kept, dragged);
+        assert_eq!(
+            kept,
+            ShellBounds {
+                x: 320,
+                y: 140,
+                width: 142,
+                height: 168,
+            }
+        );
 
         let offscreen = ShellBounds {
             x: 3600,
@@ -590,5 +615,12 @@ mod tests {
         assert!(s.x > 0 && s.y > 0);
         assert!(s.x + s.width as i32 <= 1920);
         assert!(s.y + s.height as i32 <= 1032);
+    }
+
+    #[test]
+    fn handle_physical_size_scales_cleanly_on_dpi_change() {
+        assert_eq!(handle_physical_size_for_scale_factor(1.0), (142, 168));
+        assert_eq!(handle_physical_size_for_scale_factor(1.5), (213, 252));
+        assert_eq!(handle_physical_size_for_scale_factor(2.0), (284, 336));
     }
 }

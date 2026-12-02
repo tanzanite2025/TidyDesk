@@ -10,6 +10,7 @@ import { TodoCardTile } from './TodoCardTile';
 import { TodoFilterBar } from './TodoFilterBar';
 import { TodoCommentNotificationBanner, TodoUnreadBell } from './TodoUnreadBell';
 import { TodoWorkspaceSwitchPill } from './TodoWorkspaceSwitchPill';
+import { FloatingWindowFrame } from '../shared/FloatingWindowFrame';
 import {
   collectBoardTags,
   EMPTY_TODO_FILTER,
@@ -278,10 +279,9 @@ const TodoPanelInner: React.FC = () => {
   };
 
   return (
-    <div
+    <FloatingWindowFrame
       onDragOver={preventExternalFileNavigation}
       onDrop={preventExternalFileNavigation}
-      className="relative flex h-screen w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6fb] text-slate-800 shadow-2xl"
     >
       {/* Top Window Header */}
       <div
@@ -576,7 +576,7 @@ const TodoPanelInner: React.FC = () => {
           onClose={() => setShowArchiveDrawer(false)}
         />
       )}
-    </div>
+    </FloatingWindowFrame>
   );
 };
 

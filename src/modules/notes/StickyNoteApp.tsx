@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CheckSquare, Copy, ListChecks, ListTodo, Loader2, Pin, Square, X } from 'lucide-react';
 import { nativeClient } from '../../native/native-client';
 import type { QuickNote, StickyNoteColor, StickyNoteRecord } from '../../types/quick-note';
+import { FloatingWindowFrame } from '../shared/FloatingWindowFrame';
 import {
   appendChecklistLine,
   copyText,
@@ -25,28 +26,28 @@ interface StickyTheme {
 
 const STICKY_THEMES: Record<StickyNoteColor, StickyTheme> = {
   amber: {
-    shell: 'border-amber-300 bg-[#fef9e7] text-slate-800',
+    shell: 'border-amber-400/80 bg-[#fef9e7] text-slate-800',
     header: 'border-amber-200/80 bg-[#fcf3cf]',
     footer: 'border-amber-200/80 bg-[#fcf3cf]/80',
     dot: 'bg-amber-400',
     accentText: 'text-amber-700/80'
   },
   slate: {
-    shell: 'border-slate-300 bg-white text-slate-800',
+    shell: 'border-slate-400/85 bg-white text-slate-800',
     header: 'border-slate-200 bg-slate-50',
     footer: 'border-slate-200 bg-slate-50/90',
     dot: 'bg-slate-400',
     accentText: 'text-slate-500'
   },
   sky: {
-    shell: 'border-sky-300 bg-[#eff8ff] text-slate-800',
+    shell: 'border-sky-400/80 bg-[#eff8ff] text-slate-800',
     header: 'border-sky-200/80 bg-[#e0f2fe]',
     footer: 'border-sky-200/80 bg-[#e0f2fe]/80',
     dot: 'bg-sky-500',
     accentText: 'text-sky-700/80'
   },
   mint: {
-    shell: 'border-emerald-300 bg-[#ecfdf5] text-slate-800',
+    shell: 'border-emerald-400/80 bg-[#ecfdf5] text-slate-800',
     header: 'border-emerald-200/80 bg-[#d1fae5]',
     footer: 'border-emerald-200/80 bg-[#d1fae5]/80',
     dot: 'bg-emerald-500',
@@ -473,8 +474,8 @@ export const StickyNoteApp: React.FC = () => {
         : '实时同步';
 
   return (
-    <div
-      className={`flex h-screen w-full flex-col overflow-hidden rounded-xl border shadow-2xl ${theme.shell}`}
+    <FloatingWindowFrame
+      frameClassName={theme.shell}
       onKeyDown={event => {
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
           event.preventDefault();
@@ -638,6 +639,6 @@ export const StickyNoteApp: React.FC = () => {
           )}
         </button>
       </footer>
-    </div>
+    </FloatingWindowFrame>
   );
 };

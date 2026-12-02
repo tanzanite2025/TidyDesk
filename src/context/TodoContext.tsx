@@ -592,7 +592,9 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
         } catch (err) {
           console.warn('[TIDYDESK][TODO_DRAFT] Discarding invalid SQLite draft:', err);
           if (client.todos.deleteCardDraft) {
-            void client.todos.deleteCardDraft(targetKey).catch(() => {});
+            void client.todos.deleteCardDraft(targetKey).catch(cleanupErr => {
+              console.warn('[TIDYDESK][TODO_DRAFT] Failed cleaning corrupt SQLite draft:', cleanupErr);
+            });
           }
         }
         if (legacyDraft && (!sqliteDraft || legacyDraft.savedAt > sqliteDraft.savedAt)) {

@@ -494,6 +494,49 @@ pub fn read_todo_index_unlocked(app: &AppHandle) -> Result<Value, String> {
     read_todo_index_from_conn(&mut conn)
 }
 
+pub(crate) fn read_due_reminder_candidates_in_conn(
+    conn: &Connection,
+) -> Result<Vec<Value>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, column_id, metadata_json
+             FROM todo_cards
+             WHERE deleted_at IS NULL
+               AND column_id != 'done'
+               AND metadata_json LIKE '%dueTime%'",
+        )
+        .map_err(|err| format!("查询待办到期提醒候选失败: {err}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|err| format!("读取待办到期提醒候选行失败: {err}"))?;
+
+    let mut out = Vec::new();
+    for item in rows {
+        let (id, column_id, metadata_raw) =
+            item.map_err(|err| format!("解析待办到期提醒候选行失败: {err}"))?;
+        let Ok(mut card) = serde_json::from_str::<Value>(&metadata_raw) else {
+            continue;
+        };
+        if let Some(obj) = card.as_object_mut() {
+            obj.insert("id".to_string(), json!(id));
+            obj.insert("columnId".to_string(), json!(column_id));
+            out.push(card);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn read_due_reminder_candidates_unlocked(app: &AppHandle) -> Result<Vec<Value>, String> {
+    let conn = open_todos_db_and_migrate(app)?;
+    read_due_reminder_candidates_in_conn(&conn)
+}
+
 pub(crate) fn insert_todo_card_in_db(
     app: &AppHandle,
     index: &Value,
@@ -1665,6 +1708,26 @@ mod tests {
             query_archived_cards_page(&index, &contents, &metrics, Some("搜索命中 收口"), 0, 10);
         assert_eq!(filtered["total"], json!(1));
         assert_eq!(filtered["items"][0]["id"], json!("c2"));
+
+        let active_with_time = json!({
+            "id": "c-rem",
+            "boardId": "default-board",
+            "columnId": "todo",
+            "title": "准点提醒",
+            "priority": "normal",
+            "position": "000T",
+            "dueDate": "2026-12-02",
+            "dueTime": "18:30",
+            "tags": [],
+            "archived": false,
+            "createdAt": "10",
+            "updatedAt": "10"
+        });
+        insert_todo_card_in_conn(&mut conn, &index, &active_with_time, "").unwrap();
+        let candidates = read_due_reminder_candidates_in_conn(&conn).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0]["id"], json!("c-rem"));
+        assert_eq!(candidates[0]["dueTime"], json!("18:30"));
 
         drop(conn);
         let _ = fs::remove_dir_all(&root);

@@ -214,7 +214,7 @@ pub(super) fn normalize_stored_recurrence(raw: Option<&str>) -> &'static str {
     parse_todo_recurrence_input(raw).unwrap_or("none")
 }
 
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub(super) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = year - i64::from(month <= 2);
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -223,7 +223,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn civil_from_days(z: i64) -> (u32, u32, u32) {
+pub(super) fn civil_from_days(z: i64) -> (u32, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -235,6 +235,15 @@ fn civil_from_days(z: i64) -> (u32, u32, u32) {
     let m = mp + if mp < 10 { 3 } else { -9 };
     let year = y + i64::from(m <= 2);
     (year as u32, m as u32, d as u32)
+}
+
+pub(super) fn shift_iso_date_days(raw_iso: &str, delta_days: i64) -> Option<String> {
+    let normalized = normalize_stored_due_date(Some(raw_iso))?;
+    let year: i64 = normalized[0..4].parse().ok()?;
+    let month: i64 = normalized[5..7].parse().ok()?;
+    let day: i64 = normalized[8..10].parse().ok()?;
+    let (ny, nm, nd) = civil_from_days(days_from_civil(year, month, day) + delta_days);
+    Some(format!("{ny:04}-{nm:02}-{nd:02}"))
 }
 
 #[cfg(target_os = "windows")]

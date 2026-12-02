@@ -25,7 +25,7 @@ function isUpdateHighlight(snapshot: UpdateSnapshot | null): boolean {
 }
 
 /**
- * Compact 114x140 light-mode always-on-top floating launcher dock with semantic color accents.
+ * Compact 114x140 inner launcher dock inside a 142x168 transparent shadow-padded always-on-top window.
  */
 export const RailBar: React.FC = () => {
   const [activeModule, setActiveModule] = useState<RailModule>(null);
@@ -64,7 +64,9 @@ export const RailBar: React.FC = () => {
         .then(snap => {
           if (!disposed) setHasPendingUpdate(isUpdateHighlight(snap));
         })
-        .catch(() => undefined);
+        .catch(err => {
+          console.warn('[TIDYDESK] Failed to load update state for handle badge:', err);
+        });
     };
 
     syncCounts();
@@ -178,73 +180,79 @@ export const RailBar: React.FC = () => {
   ];
 
   return (
-    <div
-      className="flex h-screen w-full select-none flex-col overflow-hidden rounded-[20px] border border-slate-300/90 bg-white/[0.96] text-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.12)]"
-      style={{
-        WebkitAppRegion: 'drag',
-        WebkitMaskImage: '-webkit-radial-gradient(white, white)'
-      } as React.CSSProperties}
-    >
+    <div className="h-screen w-full select-none bg-transparent p-3.5">
       <div
-        title="按住拖动悬浮把手位置"
-        data-testid="handle-drag-bar"
-        className="flex h-[26px] w-full shrink-0 items-center justify-center border-b border-slate-200/90 bg-slate-100/90"
+        className="h-full w-full rounded-[20px] border border-slate-400/85 bg-slate-50/[0.97] text-slate-800 shadow-[0_6px_16px_-2px_rgba(15,23,42,0.24),0_2px_6px_-1px_rgba(15,23,42,0.16),0_0_0_1px_rgba(15,23,42,0.12)] ring-1 ring-inset ring-white/95"
       >
-        <span className="h-1 w-8 rounded-full bg-slate-300" />
-      </div>
+        <div
+          className="flex h-full w-full flex-col overflow-hidden rounded-[19px]"
+          style={{
+            WebkitAppRegion: 'drag',
+            WebkitMaskImage: '-webkit-radial-gradient(white, white)'
+          } as React.CSSProperties}
+        >
+          <div
+            title="按住拖动悬浮把手位置"
+            data-testid="handle-drag-bar"
+            className="flex h-[26px] w-full shrink-0 items-center justify-center border-b border-slate-300/80 bg-slate-200/90"
+          >
+            <span className="h-1 w-8 rounded-full bg-slate-400/90" />
+          </div>
 
-      <div
-        className="grid flex-1 grid-cols-2 gap-2 p-2"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        {items.map(item => {
-          const isActive = activeModule === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => openModule(item.action)}
-              data-testid={`rail-${item.id}`}
-              className={`relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-all duration-150 active:scale-[0.95] ${
-                isActive ? item.accentActive : item.accentIdle
-              }`}
-              title={item.title}
-            >
-              {item.icon}
-              {item.badge && (
-                <span className="pointer-events-none absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-black leading-4 text-white shadow-sm ring-2 ring-white">
-                  {item.badge}
-                </span>
-              )}
-              {item.hasUpdateDot && (
-                <span
-                  aria-label="有新版本"
-                  className="pointer-events-none absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white"
-                />
-              )}
-              {item.commentBadge && (
-                <span
-                  role="button"
-                  tabIndex={-1}
-                  onClick={event => {
-                    event.stopPropagation();
-                    const targetCardId = unreadSummary.items[0]?.cardId;
-                    if (targetCardId) {
-                      void nativeClient.toolWindows.openTodo(targetCardId);
-                    }
-                  }}
-                  className={`absolute -bottom-1 -left-1 grid min-h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-black leading-4 shadow-sm ring-2 ring-white ${
-                    item.hasMention
-                      ? 'animate-pulse bg-amber-400 text-slate-950'
-                      : 'bg-sky-500 text-white'
+          <div
+            className="grid flex-1 grid-cols-2 gap-2 p-2"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          >
+            {items.map(item => {
+              const isActive = activeModule === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => openModule(item.action)}
+                  data-testid={`rail-${item.id}`}
+                  className={`relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-all duration-150 active:scale-[0.95] ${
+                    isActive ? item.accentActive : item.accentIdle
                   }`}
+                  title={item.title}
                 >
-                  {item.hasMention ? '@' : item.commentBadge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+                  {item.icon}
+                  {item.badge && (
+                    <span className="pointer-events-none absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-black leading-4 text-white shadow-sm ring-2 ring-white">
+                      {item.badge}
+                    </span>
+                  )}
+                  {item.hasUpdateDot && (
+                    <span
+                      aria-label="有新版本"
+                      className="pointer-events-none absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white"
+                    />
+                  )}
+                  {item.commentBadge && (
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      onClick={event => {
+                        event.stopPropagation();
+                        const targetCardId = unreadSummary.items[0]?.cardId;
+                        if (targetCardId) {
+                          void nativeClient.toolWindows.openTodo(targetCardId);
+                        }
+                      }}
+                      className={`absolute -bottom-1 -left-1 grid min-h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-black leading-4 shadow-sm ring-2 ring-white ${
+                        item.hasMention
+                          ? 'animate-pulse bg-amber-400 text-slate-950'
+                          : 'bg-sky-500 text-white'
+                      }`}
+                    >
+                      {item.hasMention ? '@' : item.commentBadge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </div>
   );

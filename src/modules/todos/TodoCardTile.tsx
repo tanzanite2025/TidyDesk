@@ -109,7 +109,11 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
         : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100';
 
   return (
-    <div className="relative">
+    <div
+      className="relative -mx-1 -my-1.5 px-1 py-1.5"
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 132px' }}
+    >
+      <div className="relative">
       {dropIndicator === 'before' && (
         <div
           aria-hidden="true"
@@ -453,6 +457,7 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
           <span className="h-0.5 flex-1 rounded-full bg-sky-500 shadow-sm" />
         </div>
       )}
+      </div>
     </div>
   );
 };
