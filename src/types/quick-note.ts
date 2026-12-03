@@ -25,6 +25,7 @@ export interface UpdateQuickNoteInput {
   content?: string;
   pinned?: boolean;
   favorite?: boolean;
+  expectedUpdatedAt?: string;
 }
 
 export type StickyNoteColor = 'amber' | 'slate' | 'sky' | 'mint';

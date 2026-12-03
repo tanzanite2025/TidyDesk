@@ -1,7 +1,26 @@
 import React from 'react';
-import { AlertCircle, CheckCircle2, HardDriveDownload, RotateCcw, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  HardDriveDownload,
+  RotateCcw,
+  ShieldCheck,
+  Trash2
+} from 'lucide-react';
 import { nativeClient } from '../../native/native-client';
-import type { DataSnapshotSummary } from '../../types/tidydesk-api';
+import type {
+  BackupRetentionPolicy,
+  DataSnapshotSummary,
+  SnapshotKind
+} from '../../types/tidydesk-api';
+
+type SnapshotFilter = 'all' | 'manual' | 'auto';
+
+const DEFAULT_POLICY: BackupRetentionPolicy = {
+  maxTotalSnapshots: 20,
+  maxPreUpdateSnapshots: 5,
+  maxPreRestoreSnapshots: 5
+};
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -21,51 +40,67 @@ function formatSnapshotTime(msText: string): string {
   });
 }
 
-function classifySnapshot(folderName: string): { label: string; badgeClass: string } {
-  if (folderName.startsWith('pre-update-')) {
-    return {
-      label: '更新前自动',
-      badgeClass: 'border border-amber-200 bg-amber-50 text-amber-700'
-    };
+function getKindMeta(kind: SnapshotKind): { label: string; badgeClass: string } {
+  switch (kind) {
+    case 'pre-update':
+      return {
+        label: '更新前自动',
+        badgeClass: 'border border-amber-200 bg-amber-50 text-amber-700'
+      };
+    case 'pre-restore':
+      return {
+        label: '恢复前保护',
+        badgeClass: 'border border-indigo-200 bg-indigo-50 text-indigo-700'
+      };
+    case 'manual':
+      return {
+        label: '手动快照',
+        badgeClass: 'border border-sky-200 bg-sky-50 text-sky-700'
+      };
   }
-  if (folderName.startsWith('pre-restore-')) {
-    return {
-      label: '恢复前保护',
-      badgeClass: 'border border-indigo-200 bg-indigo-50 text-indigo-700'
-    };
-  }
-  return {
-    label: '手动快照',
-    badgeClass: 'border border-sky-200 bg-sky-50 text-sky-700'
-  };
 }
 
 /**
- * Local snapshot backup, SHA-256 integrity verification, and safe pre-backed restore card.
+ * Local snapshot backup, SHA-256 integrity verification, safe restore, and retention management card.
  */
 export const DataBackupCard: React.FC = () => {
   const [snapshots, setSnapshots] = React.useState<DataSnapshotSummary[]>([]);
-  const [showAllSnapshots, setShowAllSnapshots] = React.useState(false);
+  const [totalBytes, setTotalBytes] = React.useState(0);
+  const [policy, setPolicy] = React.useState<BackupRetentionPolicy>(DEFAULT_POLICY);
+  const [filter, setFilter] = React.useState<SnapshotFilter>('all');
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [error, setError] = React.useState('');
 
-  const loadSnapshots = React.useCallback(async () => {
+  const applyOverview = React.useCallback(
+    (overview: {
+      snapshots: DataSnapshotSummary[];
+      totalBytes: number;
+      policy: BackupRetentionPolicy;
+    }) => {
+      setSnapshots(overview.snapshots);
+      setTotalBytes(overview.totalBytes);
+      setPolicy(overview.policy);
+    },
+    []
+  );
+
+  const loadOverview = React.useCallback(async () => {
     if (!nativeClient.isAvailable()) return;
     try {
-      const items = await nativeClient.backup.listSnapshots();
-      setSnapshots(items);
+      const overview = await nativeClient.backup.getOverview();
+      applyOverview(overview);
     } catch (err) {
       setError(`读取快照列表失败: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, []);
+  }, [applyOverview]);
 
   React.useEffect(() => {
-    void loadSnapshots();
+    void loadOverview();
     return nativeClient.accounts.onSessionChanged(() => {
-      void loadSnapshots();
+      void loadOverview();
     });
-  }, [loadSnapshots]);
+  }, [loadOverview]);
 
   const handleCreate = async () => {
     setBusy(true);
@@ -73,7 +108,7 @@ export const DataBackupCard: React.FC = () => {
     setNotice('');
     try {
       const created = await nativeClient.backup.createSnapshot();
-      await loadSnapshots();
+      await loadOverview();
       setNotice(
         `快照备份成功：共 ${created.fileCount} 个文件 (${formatBytes(created.totalBytes)})，作用域 ${created.scopeId}`
       );
@@ -113,7 +148,7 @@ export const DataBackupCard: React.FC = () => {
     setNotice('');
     try {
       const summary = await nativeClient.backup.restoreSnapshot(snapshot.snapshotDir);
-      await loadSnapshots();
+      await loadOverview();
       setNotice(`已安全恢复 ${summary.restoredFiles} 个文件，并自动保留恢复前保护快照。`);
     } catch (err) {
       setError(`快照恢复失败: ${err instanceof Error ? err.message : String(err)}`);
@@ -122,10 +157,53 @@ export const DataBackupCard: React.FC = () => {
     }
   };
 
+  const handleDelete = async (snapshot: DataSnapshotSummary) => {
+    const kindMeta = getKindMeta(snapshot.kind);
+    const label = snapshot.corruptError
+      ? `异常快照「${snapshot.folderName}」`
+      : `${kindMeta.label}「${formatSnapshotTime(snapshot.createdAtMs)}」（${formatBytes(snapshot.totalBytes)}）`;
+    if (!confirm(`确认永久删除${label}？删除后无法恢复该备份副本。`)) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const nextOverview = await nativeClient.backup.deleteSnapshot(snapshot.snapshotDir);
+      applyOverview(nextOverview);
+      setNotice(`已删除${label}。`);
+    } catch (err) {
+      setError(`删除快照失败: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const filteredSnapshots = React.useMemo(() => {
+    if (filter === 'manual') {
+      return snapshots.filter(item => item.kind === 'manual');
+    }
+    if (filter === 'auto') {
+      return snapshots.filter(item => item.kind !== 'manual');
+    }
+    return snapshots;
+  }, [filter, snapshots]);
+
+  const manualCount = React.useMemo(
+    () => snapshots.filter(item => item.kind === 'manual').length,
+    [snapshots]
+  );
+  const autoCount = snapshots.length - manualCount;
+
   return (
     <div className="mb-6">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold text-slate-700">数据安全与快照备份</h3>
+        <div className="flex items-center gap-2">
+          <h3 className="text-[13px] font-semibold text-slate-700">数据安全与快照备份</h3>
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+            {snapshots.length} / {policy.maxTotalSnapshots} 份 · {formatBytes(totalBytes)}
+          </span>
+        </div>
         <button
           type="button"
           disabled={busy}
@@ -139,8 +217,34 @@ export const DataBackupCard: React.FC = () => {
 
       <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
         <div className="text-[11px] leading-4 text-slate-500">
-          备份范围：当前工作区的待办看板、卡片正文与附件、速记、桌面便签及离线同步队列（带 SHA-256 校验清单）。
+          备份范围：当前工作区的待办看板、卡片正文与附件、速记、桌面便签及离线同步队列（带 SHA-256 校验清单）。系统最多保留{' '}
+          {policy.maxTotalSnapshots} 份快照（更新前/恢复前保护各最多 {policy.maxPreUpdateSnapshots} 份），超限自动清理最旧副本。
         </div>
+
+        {snapshots.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: `全部 (${snapshots.length})` },
+                { id: 'manual', label: `手动 (${manualCount})` },
+                { id: 'auto', label: `自动保护 (${autoCount})` }
+              ] as const
+            ).map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium transition-colors ${
+                  filter === tab.id
+                    ? 'bg-slate-800 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {error && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700">
@@ -160,10 +264,14 @@ export const DataBackupCard: React.FC = () => {
           <div className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-3 py-3 text-center text-[11px] text-slate-500">
             暂无本地数据快照，点击右上角「立即备份快照」创建第一份可校验副本。
           </div>
+        ) : filteredSnapshots.length === 0 ? (
+          <div className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-3 py-3 text-center text-[11px] text-slate-500">
+            当前筛选分类下暂无快照。
+          </div>
         ) : (
-          <div className="mt-3 space-y-2">
-            {(showAllSnapshots ? snapshots : snapshots.slice(0, 5)).map(item => {
-              const badge = classifySnapshot(item.folderName);
+          <div className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
+            {filteredSnapshots.map(item => {
+              const badge = getKindMeta(item.kind);
               return (
                 <div
                   key={item.snapshotDir}
@@ -212,21 +320,20 @@ export const DataBackupCard: React.FC = () => {
                       <RotateCcw size={12} />
                       恢复
                     </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleDelete(item)}
+                      aria-label={`删除快照 ${item.folderName}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-[10px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+                    >
+                      <Trash2 size={12} />
+                      删除
+                    </button>
                   </div>
                 </div>
               );
             })}
-            {snapshots.length > 5 && (
-              <button
-                type="button"
-                onClick={() => setShowAllSnapshots(prev => !prev)}
-                className="w-full rounded-lg border border-dashed border-slate-200 bg-slate-50/60 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
-              >
-                {showAllSnapshots
-                  ? '收起历史快照（仅显示最新 5 份）'
-                  : `查看全部 ${snapshots.length} 份快照（含手动 / 更新前自动备份）`}
-              </button>
-            )}
           </div>
         )}
       </div>

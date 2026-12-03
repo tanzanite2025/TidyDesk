@@ -447,6 +447,11 @@ export function createDesktopUnsupportedStubs(): DesktopOnlyNamespaces {
     windows: {
       control: () => undefined,
       getShellState: async () => ({ expanded: false, activeModule: null }),
+      openExternalUrl: async url => {
+        if (/^https?:\/\//i.test(url)) {
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+      },
       getPathForFile: () => '',
       onModuleState: () => undefined
     },
@@ -500,9 +505,19 @@ export function createDesktopUnsupportedStubs(): DesktopOnlyNamespaces {
     },
     backup: {
       listSnapshots: async () => [],
+      getOverview: async () => ({
+        snapshots: [],
+        totalBytes: 0,
+        policy: {
+          maxTotalSnapshots: 20,
+          maxPreUpdateSnapshots: 5,
+          maxPreRestoreSnapshots: 5
+        }
+      }),
       createSnapshot: () => unsupportedDesktop('backup'),
       verifySnapshot: () => unsupportedDesktop('backup'),
-      restoreSnapshot: () => unsupportedDesktop('backup')
+      restoreSnapshot: () => unsupportedDesktop('backup'),
+      deleteSnapshot: () => unsupportedDesktop('backup')
     }
   };
 }

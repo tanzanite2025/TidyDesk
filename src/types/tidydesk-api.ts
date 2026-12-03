@@ -170,15 +170,30 @@ export interface ModuleStatePayload {
   activeModule: RailModule;
 }
 
+export type SnapshotKind = 'manual' | 'pre-update' | 'pre-restore';
+
 export interface DataSnapshotSummary {
   snapshotDir: string;
   folderName: string;
+  kind: SnapshotKind;
   createdAtMs: string;
   appVersion: string;
   scopeId: string;
   fileCount: number;
   totalBytes: number;
   corruptError?: string | null;
+}
+
+export interface BackupRetentionPolicy {
+  maxTotalSnapshots: number;
+  maxPreUpdateSnapshots: number;
+  maxPreRestoreSnapshots: number;
+}
+
+export interface BackupSnapshotOverview {
+  snapshots: DataSnapshotSummary[];
+  totalBytes: number;
+  policy: BackupRetentionPolicy;
 }
 
 export interface SnapshotVerificationReport {

@@ -8,6 +8,7 @@ import {
   copyText,
   draftScopeFromSession,
   formatTimeLabel,
+  isQuickNoteConflictError,
   parseChecklistItems,
   parseStickyLocalDraft,
   stickyDraftStorageKey,
@@ -81,15 +82,19 @@ export const StickyNoteApp: React.FC = () => {
   const [isDirty, setIsDirty] = useState(false);
   const [copied, setCopied] = useState(false);
   const [convertedTodo, setConvertedTodo] = useState(false);
+  const [conflictRemoteNote, setConflictRemoteNote] = useState<QuickNote | null>(null);
+  const [hasConflict, setHasConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const noteMetaRef = useRef<{ pinned: boolean; favorite: boolean }>({
     pinned: false,
     favorite: false
   });
+  const baseUpdatedAtRef = useRef<string | null>(null);
   const draftRef = useRef<{ title: string; content: string }>({ title: '', content: '' });
   const draftScopeRef = useRef('local:default');
   const dirtyRef = useRef(false);
+  const conflictRef = useRef(false);
   const editSequenceRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const inFlightSaveRef = useRef<Promise<void> | null>(null);
@@ -135,6 +140,11 @@ export const StickyNoteApp: React.FC = () => {
       return;
     }
 
+    baseUpdatedAtRef.current = note.updatedAt;
+    conflictRef.current = false;
+    setHasConflict(false);
+    setConflictRemoteNote(null);
+
     const activeElement = document.activeElement;
     if (activeElement !== titleInputRef.current) {
       setDraftTitle(note.title);
@@ -146,7 +156,7 @@ export const StickyNoteApp: React.FC = () => {
     }
   }, []);
 
-  const flushSave = useCallback(async () => {
+  const flushSave = useCallback(async (options?: { forceOverwrite?: boolean }) => {
     if (!noteId) return;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
@@ -157,8 +167,10 @@ export const StickyNoteApp: React.FC = () => {
       await inFlightSaveRef.current;
     }
 
-    if (!dirtyRef.current) return;
+    if (conflictRef.current && !options?.forceOverwrite) return;
+    if (!dirtyRef.current && !options?.forceOverwrite) return;
 
+    let hitConflict = false;
     const runSave = async () => {
       const sequenceAtStart = editSequenceRef.current;
       const { title, content } = draftRef.current;
@@ -170,7 +182,10 @@ export const StickyNoteApp: React.FC = () => {
           title,
           content,
           pinned: noteMetaRef.current.pinned,
-          favorite: noteMetaRef.current.favorite
+          favorite: noteMetaRef.current.favorite,
+          expectedUpdatedAt: options?.forceOverwrite
+            ? undefined
+            : (baseUpdatedAtRef.current ?? undefined)
         });
         const updatedNote = nextState.notes.find(item => item.id === noteId);
         if (updatedNote) {
@@ -178,8 +193,12 @@ export const StickyNoteApp: React.FC = () => {
             pinned: updatedNote.pinned,
             favorite: updatedNote.favorite
           };
+          baseUpdatedAtRef.current = updatedNote.updatedAt;
           setUpdatedAt(updatedNote.updatedAt);
         }
+        conflictRef.current = false;
+        setHasConflict(false);
+        setConflictRemoteNote(null);
         if (editSequenceRef.current === sequenceAtStart) {
           dirtyRef.current = false;
           setIsDirty(false);
@@ -193,6 +212,21 @@ export const StickyNoteApp: React.FC = () => {
           setIsDirty(true);
         }
       } catch (err) {
+        if (isQuickNoteConflictError(err)) {
+          let latestRemote: QuickNote | null = null;
+          try {
+            const latestState = await nativeClient.quickNotes.readState();
+            latestRemote = latestState.notes.find(item => item.id === noteId) || null;
+          } catch {
+            // Keep conflict alert even if refresh read fails
+          }
+          setConflictRemoteNote(latestRemote);
+          conflictRef.current = true;
+          setHasConflict(true);
+          hitConflict = true;
+          setError('检测到该记录在快捷记录或云端已被更新，请选择加载最新或覆盖保存。');
+          return;
+        }
         setError(`自动保存失败: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
         setIsSaving(false);
@@ -209,7 +243,7 @@ export const StickyNoteApp: React.FC = () => {
       }
     }
 
-    if (dirtyRef.current) {
+    if (dirtyRef.current && !hitConflict) {
       await flushSave();
     }
   }, [clearLocalDraft, noteId]);
@@ -259,6 +293,7 @@ export const StickyNoteApp: React.FC = () => {
           pinned: targetNote.pinned,
           favorite: targetNote.favorite
         };
+        baseUpdatedAtRef.current = targetNote.updatedAt;
 
         let restoredTitle = targetNote.title;
         let restoredContent = targetNote.content;
@@ -600,7 +635,37 @@ export const StickyNoteApp: React.FC = () => {
           )}
           {error && (
             <div className="shrink-0 rounded-md bg-rose-100 px-2 py-1 text-[11px] text-rose-700">
-              {error}
+              <div>{error}</div>
+              {hasConflict && (
+                <div className="mt-1 flex items-center gap-1.5">
+                  {conflictRemoteNote && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dirtyRef.current = false;
+                        setIsDirty(false);
+                        applyRemoteNote(conflictRemoteNote);
+                        clearLocalDraft();
+                        setError(null);
+                      }}
+                      className="rounded border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      加载最新
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      conflictRef.current = false;
+                      setHasConflict(false);
+                      void flushSave({ forceOverwrite: true });
+                    }}
+                    className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
+                  >
+                    覆盖保存
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

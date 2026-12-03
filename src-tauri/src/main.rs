@@ -40,7 +40,8 @@ use accounts::{
     accounts_revoke_workspace_invite, accounts_switch_session, AccountSessionState,
 };
 use backup::{
-    backup_create_snapshot, backup_list_snapshots, backup_restore_snapshot, backup_verify_snapshot,
+    backup_create_snapshot, backup_delete_snapshot, backup_get_overview, backup_list_snapshots,
+    backup_restore_snapshot, backup_verify_snapshot, BackupStorageLockState,
 };
 use capture::{snip_cancel, snip_complete_selection, snip_get_background_image, SnipCaptureState};
 use commands::clipboard::clipboard_read_text;
@@ -50,7 +51,7 @@ use commands::tests::{
     tests_get_window_snapshot, tests_open_settings_window, tests_reset_window_state,
     tests_start_snip,
 };
-use commands::windows::{windows_control, windows_get_shell_state};
+use commands::windows::{windows_control, windows_get_shell_state, windows_open_external_url};
 use hotkeys::{
     hotkeys_get_settings, hotkeys_reset_defaults, hotkeys_retry_conflicts,
     hotkeys_set_recording_pause, hotkeys_update_binding, hotkeys_validate_binding,
@@ -101,6 +102,7 @@ macro_rules! tidydesk_generate_handler {
         tauri::generate_handler![
             windows_control,
             windows_get_shell_state,
+            windows_open_external_url,
             tests_open_settings_window,
             tests_start_snip,
             tests_get_window_snapshot,
@@ -192,9 +194,11 @@ macro_rules! tidydesk_generate_handler {
             open_todo_window,
             close_todo_window,
             backup_list_snapshots,
+            backup_get_overview,
             backup_create_snapshot,
             backup_verify_snapshot,
-            backup_restore_snapshot
+            backup_restore_snapshot,
+            backup_delete_snapshot
         ]
     };
 }
@@ -205,6 +209,7 @@ macro_rules! tidydesk_generate_handler {
         tauri::generate_handler![
             windows_control,
             windows_get_shell_state,
+            windows_open_external_url,
             clipboard_read_text,
             events_send,
             snip_complete_selection,
@@ -292,9 +297,11 @@ macro_rules! tidydesk_generate_handler {
             open_todo_window,
             close_todo_window,
             backup_list_snapshots,
+            backup_get_overview,
             backup_create_snapshot,
             backup_verify_snapshot,
-            backup_restore_snapshot
+            backup_restore_snapshot,
+            backup_delete_snapshot
         ]
     };
 }
@@ -327,6 +334,7 @@ fn main() {
         .manage(AccountSessionState::default())
         .manage(SyncOutboxState::default())
         .manage(SyncExecutionLockState::default())
+        .manage(BackupStorageLockState::default())
         .manage(SyncRealtimeState::default())
         .manage(QuickNotesStoreState::default())
         .manage(StickyNotesStoreState::default())

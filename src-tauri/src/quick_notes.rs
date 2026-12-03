@@ -47,6 +47,8 @@ pub struct UpdateQuickNotePayload {
     content: Option<String>,
     pinned: Option<bool>,
     favorite: Option<bool>,
+    #[serde(default)]
+    expected_updated_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -260,6 +262,7 @@ fn read_quick_notes_from_conn(conn: &Connection) -> Result<Vec<QuickNote>, Strin
     Ok(notes)
 }
 
+#[cfg(test)]
 fn write_quick_notes_in_conn(conn: &mut Connection, notes: &[QuickNote]) -> Result<(), String> {
     let tx = conn
         .transaction()
@@ -267,8 +270,78 @@ fn write_quick_notes_in_conn(conn: &mut Connection, notes: &[QuickNote]) -> Resu
     tx.execute("DELETE FROM quick_notes", [])
         .map_err(|err| format!("清理 quick_notes 表失败: {err}"))?;
     for note in notes {
+        insert_quick_note_in_conn(&tx, note)?;
+    }
+    tx.commit()
+        .map_err(|err| format!("提交 quick_notes 事务失败: {err}"))?;
+    Ok(())
+}
+
+fn insert_quick_note_in_conn(conn: &Connection, note: &QuickNote) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO quick_notes (id, title, content, pinned, favorite, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![
+            note.id,
+            note.title,
+            note.content,
+            if note.pinned { 1 } else { 0 },
+            if note.favorite { 1 } else { 0 },
+            note.created_at,
+            note.updated_at
+        ],
+    )
+    .map_err(|err| format!("插入 quick_note 失败 {}: {err}", note.id))?;
+    Ok(())
+}
+
+fn update_quick_note_in_conn(conn: &Connection, note: &QuickNote) -> Result<(), String> {
+    let affected = conn
+        .execute(
+            "UPDATE quick_notes
+             SET title = ?2, content = ?3, pinned = ?4, favorite = ?5, updated_at = ?6
+             WHERE id = ?1",
+            rusqlite::params![
+                note.id,
+                note.title,
+                note.content,
+                if note.pinned { 1 } else { 0 },
+                if note.favorite { 1 } else { 0 },
+                note.updated_at
+            ],
+        )
+        .map_err(|err| format!("更新 quick_note 失败 {}: {err}", note.id))?;
+    if affected == 0 {
+        return Err(format!(
+            "[CRITICAL] 待更新的 quick_note 不存在: {}",
+            note.id
+        ));
+    }
+    Ok(())
+}
+
+fn delete_quick_note_in_conn(conn: &Connection, note_id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM quick_notes WHERE id = ?1", [note_id])
+        .map_err(|err| format!("删除 quick_note 失败 {note_id}: {err}"))?;
+    Ok(())
+}
+
+fn apply_quick_notes_batch_in_conn(
+    conn: &mut Connection,
+    upserts: &[&QuickNote],
+    removed_ids: &[String],
+) -> Result<(), String> {
+    let tx = conn
+        .transaction()
+        .map_err(|err| format!("开启 quick_notes 批量增量事务失败: {err}"))?;
+    for id in removed_ids {
+        tx.execute("DELETE FROM quick_notes WHERE id = ?1", [id])
+            .map_err(|err| format!("批量删除 quick_note 失败 {id}: {err}"))?;
+    }
+    for note in upserts {
         tx.execute(
-            "INSERT INTO quick_notes (id, title, content, pinned, favorite, created_at, updated_at)
+            "INSERT OR REPLACE INTO quick_notes
+             (id, title, content, pinned, favorite, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
                 note.id,
@@ -280,25 +353,22 @@ fn write_quick_notes_in_conn(conn: &mut Connection, notes: &[QuickNote]) -> Resu
                 note.updated_at
             ],
         )
-        .map_err(|err| format!("写入 quick_notes 行失败: {err}"))?;
+        .map_err(|err| format!("批量写入 quick_note 失败 {}: {err}", note.id))?;
     }
     tx.commit()
-        .map_err(|err| format!("提交 quick_notes 事务失败: {err}"))?;
+        .map_err(|err| format!("提交 quick_notes 批量增量事务失败: {err}"))?;
     Ok(())
 }
 
-fn read_quick_notes_unlocked(app: &AppHandle) -> Result<Vec<QuickNote>, String> {
+fn open_workspace_quick_notes_conn(app: &AppHandle) -> Result<Connection, String> {
     let db_path = crate::local_db::workspace_db_path(app)?;
     let legacy_path = quick_notes_legacy_path(app)?;
-    let conn = open_migrated_quick_notes_conn(&db_path, &legacy_path)?;
-    read_quick_notes_from_conn(&conn)
+    open_migrated_quick_notes_conn(&db_path, &legacy_path)
 }
 
-fn write_quick_notes_unlocked(app: &AppHandle, notes: &[QuickNote]) -> Result<(), String> {
-    let db_path = crate::local_db::workspace_db_path(app)?;
-    let legacy_path = quick_notes_legacy_path(app)?;
-    let mut conn = open_migrated_quick_notes_conn(&db_path, &legacy_path)?;
-    write_quick_notes_in_conn(&mut conn, notes)
+fn read_quick_notes_unlocked(app: &AppHandle) -> Result<Vec<QuickNote>, String> {
+    let conn = open_workspace_quick_notes_conn(app)?;
+    read_quick_notes_from_conn(&conn)
 }
 
 fn quick_notes_state(app: &AppHandle) -> Result<QuickNotesState, String> {
@@ -344,7 +414,8 @@ pub(crate) fn create_quick_note_sync(
 ) -> Result<(QuickNotesState, String), String> {
     let mut created_id_out = String::new();
     let next_state = with_quick_notes_store_lock(app, || {
-        let mut notes = read_quick_notes_unlocked(app)?;
+        let conn = open_workspace_quick_notes_conn(app)?;
+        let mut notes = read_quick_notes_from_conn(&conn)?;
         let content = payload.content.unwrap_or_default();
         let now = crate::timestamp_string();
 
@@ -363,10 +434,10 @@ pub(crate) fn create_quick_note_sync(
         };
         created_id_out = created_note.id.clone();
         let created_payload = serde_json::to_value(&created_note).unwrap_or_default();
+        insert_quick_note_in_conn(&conn, &created_note)?;
         notes.insert(0, created_note);
 
         sort_quick_notes(&mut notes);
-        write_quick_notes_unlocked(app, &notes)?;
         crate::sync::enqueue_outbox_event(
             app,
             crate::sync::OutboxEntityKind::QuickNote,
@@ -406,6 +477,42 @@ pub async fn quick_notes_create_note(
     .map_err(|err| format!("quick notes create task failed: {err}"))?
 }
 
+fn apply_update_payload_to_note(
+    note: &mut QuickNote,
+    payload: UpdateQuickNotePayload,
+    next_updated_at: String,
+) -> Result<(), String> {
+    if let Some(expected) = payload
+        .expected_updated_at
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if note.updated_at != expected {
+            return Err(format!(
+                "[CONFLICT] 该记录已被桌面便签或后台同步更新（当前版本 {}，编辑基准 {}），请刷新或选择覆盖保存",
+                note.updated_at, expected
+            ));
+        }
+    }
+
+    if let Some(content) = payload.content {
+        note.content = content;
+    }
+    if let Some(title) = payload.title {
+        note.title = safe_quick_note_title(&title, &note.content, QUICK_NOTE_FALLBACK_TITLE);
+    }
+    if let Some(pinned) = payload.pinned {
+        note.pinned = pinned;
+    }
+    if let Some(favorite) = payload.favorite {
+        note.favorite = favorite;
+    }
+
+    note.updated_at = next_updated_at;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn quick_notes_update_note(
     app: AppHandle,
@@ -417,31 +524,19 @@ pub async fn quick_notes_update_note(
 
     tauri::async_runtime::spawn_blocking(move || {
         let next_state = with_quick_notes_store_lock(&app, || {
-            let mut notes = read_quick_notes_unlocked(&app)?;
+            let conn = open_workspace_quick_notes_conn(&app)?;
+            let mut notes = read_quick_notes_from_conn(&conn)?;
             let note = notes
                 .iter_mut()
                 .find(|note| note.id == payload.id)
                 .ok_or_else(|| "Quick note not found".to_string())?;
 
-            if let Some(content) = payload.content {
-                note.content = content;
-            }
-            if let Some(title) = payload.title {
-                note.title =
-                    safe_quick_note_title(&title, &note.content, QUICK_NOTE_FALLBACK_TITLE);
-            }
-            if let Some(pinned) = payload.pinned {
-                note.pinned = pinned;
-            }
-            if let Some(favorite) = payload.favorite {
-                note.favorite = favorite;
-            }
+            apply_update_payload_to_note(note, payload, crate::timestamp_string())?;
 
-            note.updated_at = crate::timestamp_string();
             let updated_id = note.id.clone();
             let updated_payload = serde_json::to_value(&*note).unwrap_or_default();
+            update_quick_note_in_conn(&conn, note)?;
             sort_quick_notes(&mut notes);
-            write_quick_notes_unlocked(&app, &notes)?;
             crate::sync::enqueue_outbox_event(
                 &app,
                 crate::sync::OutboxEntityKind::QuickNote,
@@ -466,9 +561,10 @@ pub async fn quick_notes_delete_note(
     tauri::async_runtime::spawn_blocking(move || {
         let removed_id = note_id.clone();
         let next_state = with_quick_notes_store_lock(&app, || {
-            let mut notes = read_quick_notes_unlocked(&app)?;
+            let conn = open_workspace_quick_notes_conn(&app)?;
+            let mut notes = read_quick_notes_from_conn(&conn)?;
+            delete_quick_note_in_conn(&conn, &note_id)?;
             notes.retain(|note| note.id != note_id);
-            write_quick_notes_unlocked(&app, &notes)?;
             crate::sync::enqueue_outbox_event(
                 &app,
                 crate::sync::OutboxEntityKind::QuickNote,
@@ -496,7 +592,9 @@ pub(crate) fn apply_pulled_quick_notes(
         return Ok(());
     }
     let next_state = with_quick_notes_store_lock(app, || {
-        let mut notes = read_quick_notes_unlocked(app)?;
+        let mut conn = open_workspace_quick_notes_conn(app)?;
+        let mut notes = read_quick_notes_from_conn(&conn)?;
+        let mut touched_ids = std::collections::HashSet::new();
         for rid in removed_ids {
             notes.retain(|note| &note.id != rid);
         }
@@ -506,14 +604,20 @@ pub(crate) fn apply_pulled_quick_notes(
             };
             if let Some(existing) = notes.iter_mut().find(|n| n.id == remote.id) {
                 if remote.updated_at >= existing.updated_at {
+                    touched_ids.insert(remote.id.clone());
                     *existing = remote;
                 }
             } else {
+                touched_ids.insert(remote.id.clone());
                 notes.push(remote);
             }
         }
+        let upsert_refs: Vec<&QuickNote> = notes
+            .iter()
+            .filter(|note| touched_ids.contains(&note.id))
+            .collect();
+        apply_quick_notes_batch_in_conn(&mut conn, &upsert_refs, removed_ids)?;
         sort_quick_notes(&mut notes);
-        write_quick_notes_unlocked(app, &notes)?;
         Ok(QuickNotesState { notes })
     })?;
     if !removed_ids.is_empty() {
@@ -560,7 +664,8 @@ pub(crate) fn import_local_quick_notes_into_active_scope(app: &AppHandle) -> Res
     }
 
     let imported = with_quick_notes_store_lock(app, || {
-        let mut current = read_quick_notes_unlocked(app)?;
+        let mut conn = open_workspace_quick_notes_conn(app)?;
+        let mut current = read_quick_notes_from_conn(&conn)?;
         let existing_ids: std::collections::HashSet<String> =
             current.iter().map(|n| n.id.clone()).collect();
         let mut added = Vec::new();
@@ -573,8 +678,9 @@ pub(crate) fn import_local_quick_notes_into_active_scope(app: &AppHandle) -> Res
         if added.is_empty() {
             return Ok(0);
         }
+        let added_refs: Vec<&QuickNote> = added.iter().collect();
+        apply_quick_notes_batch_in_conn(&mut conn, &added_refs, &[])?;
         sort_quick_notes(&mut current);
-        write_quick_notes_unlocked(app, &current)?;
 
         let mut batch = Vec::with_capacity(added.len());
         for note in &added {
@@ -697,6 +803,86 @@ mod tests {
         assert_eq!(reloaded.len(), 2);
         assert_eq!(reloaded[0].id, "qn1");
         assert_eq!(reloaded[1].id, "qn2");
+
+        drop(conn);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn quick_notes_incremental_sql_and_optimistic_concurrency_work_cleanly() {
+        let root =
+            std::env::temp_dir().join(format!("tidydesk-quicknotes-inc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let db_path = root.join("tidydesk-local.db");
+        let mut conn = crate::local_db::open_workspace_db_at(&db_path).unwrap();
+
+        let mut note = QuickNote {
+            id: "inc-1".to_string(),
+            title: "初始标题".to_string(),
+            content: "初始正文".to_string(),
+            pinned: false,
+            favorite: false,
+            created_at: "100".to_string(),
+            updated_at: "100".to_string(),
+        };
+        insert_quick_note_in_conn(&conn, &note).unwrap();
+
+        let other = QuickNote {
+            id: "inc-2".to_string(),
+            title: "保留条目".to_string(),
+            content: "不可误删".to_string(),
+            pinned: true,
+            favorite: false,
+            created_at: "90".to_string(),
+            updated_at: "90".to_string(),
+        };
+        insert_quick_note_in_conn(&conn, &other).unwrap();
+
+        // Stale expected_updated_at must fail loudly with [CONFLICT]
+        let conflict_err = apply_update_payload_to_note(
+            &mut note,
+            UpdateQuickNotePayload {
+                id: "inc-1".to_string(),
+                title: Some("覆盖失败".to_string()),
+                content: None,
+                pinned: None,
+                favorite: None,
+                expected_updated_at: Some("50".to_string()),
+            },
+            "200".to_string(),
+        )
+        .unwrap_err();
+        assert!(conflict_err.contains("[CONFLICT]"));
+
+        // Matching expected_updated_at updates cleanly without disturbing sibling rows
+        apply_update_payload_to_note(
+            &mut note,
+            UpdateQuickNotePayload {
+                id: "inc-1".to_string(),
+                title: Some("新标题".to_string()),
+                content: Some("新正文".to_string()),
+                pinned: Some(true),
+                favorite: None,
+                expected_updated_at: Some("100".to_string()),
+            },
+            "200".to_string(),
+        )
+        .unwrap();
+        update_quick_note_in_conn(&conn, &note).unwrap();
+
+        delete_quick_note_in_conn(&conn, "inc-2").unwrap();
+        let remaining = read_quick_notes_from_conn(&conn).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "inc-1");
+        assert_eq!(remaining[0].title, "新标题");
+        assert_eq!(remaining[0].updated_at, "200");
+
+        apply_quick_notes_batch_in_conn(&mut conn, &[&other], &["inc-1".to_string()]).unwrap();
+        let after_batch = read_quick_notes_from_conn(&conn).unwrap();
+        assert_eq!(after_batch.len(), 1);
+        assert_eq!(after_batch[0].id, "inc-2");
 
         drop(conn);
         let _ = fs::remove_dir_all(&root);

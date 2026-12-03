@@ -1,3 +1,9 @@
+mod retention;
+
+pub use retention::{
+    apply_retention_policy_in_dir, BackupRetentionPolicy, DEFAULT_ORPHAN_TMP_MAX_AGE,
+};
+
 use crate::persistence::atomic_write_json;
 use crate::quick_notes::with_quick_notes_store_lock;
 use crate::sticky_notes::with_sticky_notes_store_lock;
@@ -16,8 +22,32 @@ const SNAPSHOT_VERSION: u32 = 1;
 const SNAPSHOT_DIR_PREFIX: &str = "snapshot-";
 const PRE_RESTORE_PREFIX: &str = "pre-restore-";
 const PRE_UPDATE_PREFIX: &str = "pre-update-";
-const MAX_AUTO_PRE_UPDATE_SNAPSHOTS: usize = 5;
+#[cfg(test)]
+const MAX_AUTO_PRE_UPDATE_SNAPSHOTS: usize = retention::DEFAULT_MAX_PRE_UPDATE_SNAPSHOTS;
 static SNAPSHOT_FOLDER_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+pub struct BackupStorageLockState(pub tauri::async_runtime::Mutex<()>);
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SnapshotKind {
+    Manual,
+    PreUpdate,
+    PreRestore,
+}
+
+impl SnapshotKind {
+    pub fn infer_from_folder_name(folder_name: &str) -> Self {
+        if folder_name.starts_with(PRE_UPDATE_PREFIX) {
+            Self::PreUpdate
+        } else if folder_name.starts_with(PRE_RESTORE_PREFIX) {
+            Self::PreRestore
+        } else {
+            Self::Manual
+        }
+    }
+}
 
 fn next_snapshot_folder_name(prefix: &str, now_ms: &str) -> String {
     let seq = SNAPSHOT_FOLDER_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -36,6 +66,8 @@ pub struct SnapshotFileEntry {
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotManifest {
     pub version: u32,
+    #[serde(default)]
+    pub kind: Option<SnapshotKind>,
     pub created_at_ms: String,
     pub app_version: String,
     pub scope_id: String,
@@ -49,12 +81,21 @@ pub struct SnapshotManifest {
 pub struct DataSnapshotSummary {
     pub snapshot_dir: String,
     pub folder_name: String,
+    pub kind: SnapshotKind,
     pub created_at_ms: String,
     pub app_version: String,
     pub scope_id: String,
     pub file_count: usize,
     pub total_bytes: u64,
     pub corrupt_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSnapshotOverview {
+    pub snapshots: Vec<DataSnapshotSummary>,
+    pub total_bytes: u64,
+    pub policy: BackupRetentionPolicy,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -147,10 +188,36 @@ fn collect_files_recursive(
     Ok(())
 }
 
-/// Create a verified filesystem snapshot with per-file SHA-256 checksums inside `dest_dir`.
+/// Create a verified filesystem snapshot with per-file SHA-256 checksums inside `dest_dir`,
+/// inferring `SnapshotKind` from the destination folder name for legacy callers.
+#[cfg(test)]
 pub fn create_data_snapshot_from_sources(
     sources: &[BackupSourceSpec],
     dest_dir: &Path,
+    scope_id: &str,
+    app_version: &str,
+    created_at_ms: &str,
+) -> Result<DataSnapshotSummary, String> {
+    let folder_name = dest_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let kind = SnapshotKind::infer_from_folder_name(&folder_name);
+    create_data_snapshot_with_kind(
+        sources,
+        dest_dir,
+        kind,
+        scope_id,
+        app_version,
+        created_at_ms,
+    )
+}
+
+/// Create a verified filesystem snapshot with an explicit `SnapshotKind`.
+pub(crate) fn create_data_snapshot_with_kind(
+    sources: &[BackupSourceSpec],
+    dest_dir: &Path,
+    kind: SnapshotKind,
     scope_id: &str,
     app_version: &str,
     created_at_ms: &str,
@@ -229,6 +296,7 @@ pub fn create_data_snapshot_from_sources(
 
         let manifest = SnapshotManifest {
             version: SNAPSHOT_VERSION,
+            kind: Some(kind),
             created_at_ms: created_at_ms.to_string(),
             app_version: app_version.to_string(),
             scope_id: scope_id.to_string(),
@@ -268,9 +336,13 @@ fn summary_from_manifest(snapshot_dir: &Path, manifest: &SnapshotManifest) -> Da
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let kind = manifest
+        .kind
+        .unwrap_or_else(|| SnapshotKind::infer_from_folder_name(&folder_name));
     DataSnapshotSummary {
         snapshot_dir: snapshot_dir.to_string_lossy().into_owned(),
         folder_name,
+        kind,
         created_at_ms: manifest.created_at_ms.clone(),
         app_version: manifest.app_version.clone(),
         scope_id: manifest.scope_id.clone(),
@@ -396,9 +468,10 @@ pub fn restore_data_snapshot_dir(
                 is_dir: t.is_dir,
             })
             .collect();
-        let summary = create_data_snapshot_from_sources(
+        let summary = create_data_snapshot_with_kind(
             &sources,
             backup_dir,
+            SnapshotKind::PreRestore,
             current_scope_id,
             app_version,
             created_at_ms,
@@ -593,7 +666,8 @@ pub fn list_data_snapshots_in_dir(backups_root: &Path) -> Result<Vec<DataSnapsho
                 );
                 items.push(DataSnapshotSummary {
                     snapshot_dir: path.to_string_lossy().into_owned(),
-                    folder_name: name,
+                    folder_name: name.clone(),
+                    kind: SnapshotKind::infer_from_folder_name(&name),
                     created_at_ms: "0".to_string(),
                     app_version: "?".to_string(),
                     scope_id: "unknown".to_string(),
@@ -672,14 +746,84 @@ fn with_all_store_locks<T>(
     })
 }
 
+fn build_snapshot_overview_in_dir(backups_root: &Path) -> Result<BackupSnapshotOverview, String> {
+    let snapshots = list_data_snapshots_in_dir(backups_root)?;
+    let total_bytes = snapshots.iter().map(|item| item.total_bytes).sum();
+    Ok(BackupSnapshotOverview {
+        snapshots,
+        total_bytes,
+        policy: BackupRetentionPolicy::default(),
+    })
+}
+
+/// Delete a single snapshot directory strictly residing as a direct child of `backups_root`.
+pub fn delete_snapshot_in_dir(backups_root: &Path, snapshot_dir: &Path) -> Result<(), String> {
+    if !backups_root.is_dir() {
+        return Err(format!(
+            "[CRITICAL] 备份根目录不存在: {}",
+            backups_root.display()
+        ));
+    }
+    if !snapshot_dir.is_dir() {
+        return Err(format!(
+            "[CRITICAL] 待删除的快照目录不存在: {}",
+            snapshot_dir.display()
+        ));
+    }
+
+    let resolved_root = crate::paths::resolve_path_for_comparison(backups_root);
+    let resolved_target = crate::paths::resolve_path_for_comparison(snapshot_dir);
+    if resolved_target == resolved_root || resolved_target.parent() != Some(resolved_root.as_path())
+    {
+        return Err(format!(
+            "[CRITICAL] 拒绝删除受控备份根目录之外的路径: {}",
+            snapshot_dir.display()
+        ));
+    }
+
+    let folder_name = snapshot_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let has_manifest = snapshot_dir.join(SNAPSHOT_MANIFEST_FILE).is_file();
+    let matches_known_prefix = folder_name.starts_with(SNAPSHOT_DIR_PREFIX)
+        || folder_name.starts_with(PRE_UPDATE_PREFIX)
+        || folder_name.starts_with(PRE_RESTORE_PREFIX);
+    if !has_manifest && !matches_known_prefix {
+        return Err(format!(
+            "[CRITICAL] 目标目录不是有效快照目录，拒绝删除: {}",
+            snapshot_dir.display()
+        ));
+    }
+
+    fs::remove_dir_all(&resolved_target)
+        .map_err(|err| format!("删除快照目录失败 {}: {err}", snapshot_dir.display()))
+}
+
 #[tauri::command]
 pub async fn backup_list_snapshots(app: AppHandle) -> Result<Vec<DataSnapshotSummary>, String> {
+    let backup_lock = app.state::<BackupStorageLockState>();
+    let _backup_guard = backup_lock.0.lock().await;
+    let task_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = backups_root_dir(&app)?;
+        let root = backups_root_dir(&task_app)?;
         list_data_snapshots_in_dir(&root)
     })
     .await
     .map_err(|err| format!("backup list task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn backup_get_overview(app: AppHandle) -> Result<BackupSnapshotOverview, String> {
+    let backup_lock = app.state::<BackupStorageLockState>();
+    let _backup_guard = backup_lock.0.lock().await;
+    let task_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = backups_root_dir(&task_app)?;
+        build_snapshot_overview_in_dir(&root)
+    })
+    .await
+    .map_err(|err| format!("backup overview task failed: {err}"))?
 }
 
 #[tauri::command]
@@ -689,28 +833,48 @@ pub async fn backup_create_snapshot(
 ) -> Result<DataSnapshotSummary, String> {
     let sync_lock = app.state::<crate::sync::SyncExecutionLockState>();
     let _sync_guard = sync_lock.0.lock().await;
+    let backup_lock = app.state::<BackupStorageLockState>();
+    let _backup_guard = backup_lock.0.lock().await;
     let task_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let now_ms = crate::timestamp_string();
         let app_version = task_app.package_info().version.to_string();
-        let dest_dir = match target_dir
+        let custom_dir = target_dir
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-        {
+            .filter(|s| !s.is_empty());
+        let is_managed_root = custom_dir.is_none();
+        let backups_root = backups_root_dir(&task_app)?;
+        let dest_dir = match custom_dir {
             Some(custom) => PathBuf::from(custom),
-            None => backups_root_dir(&task_app)?
-                .join(next_snapshot_folder_name(SNAPSHOT_DIR_PREFIX, &now_ms)),
+            None => backups_root.join(next_snapshot_folder_name(SNAPSHOT_DIR_PREFIX, &now_ms)),
         };
-        with_all_store_locks(&task_app, false, || {
+        let summary = with_all_store_locks(&task_app, false, || {
             let (scope_id, sources, _) = active_backup_specs(&task_app)?;
-            create_data_snapshot_from_sources(&sources, &dest_dir, &scope_id, &app_version, &now_ms)
-        })
+            create_data_snapshot_with_kind(
+                &sources,
+                &dest_dir,
+                SnapshotKind::Manual,
+                &scope_id,
+                &app_version,
+                &now_ms,
+            )
+        })?;
+        if is_managed_root {
+            apply_retention_policy_in_dir(
+                &backups_root,
+                BackupRetentionPolicy::default(),
+                &[dest_dir.as_path()],
+                DEFAULT_ORPHAN_TMP_MAX_AGE,
+            )?;
+        }
+        Ok(summary)
     })
     .await
     .map_err(|err| format!("backup create task failed: {err}"))?
 }
 
 /// Remove excess snapshots sharing a specific prefix (e.g. `pre-update-`), keeping only `keep_latest`.
+#[cfg(test)]
 pub(crate) fn prune_prefixed_snapshots_in_dir(
     backups_root: &Path,
     prefix: &str,
@@ -744,6 +908,8 @@ pub(crate) async fn create_pre_update_snapshot(
 ) -> Result<DataSnapshotSummary, String> {
     let sync_lock = app.state::<crate::sync::SyncExecutionLockState>();
     let _sync_guard = sync_lock.0.lock().await;
+    let backup_lock = app.state::<BackupStorageLockState>();
+    let _backup_guard = backup_lock.0.lock().await;
     let task_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let now_ms = crate::timestamp_string();
@@ -752,12 +918,20 @@ pub(crate) async fn create_pre_update_snapshot(
         let dest_dir = backups_root.join(next_snapshot_folder_name(PRE_UPDATE_PREFIX, &now_ms));
         let summary = with_all_store_locks(&task_app, false, || {
             let (scope_id, sources, _) = active_backup_specs(&task_app)?;
-            create_data_snapshot_from_sources(&sources, &dest_dir, &scope_id, &app_version, &now_ms)
+            create_data_snapshot_with_kind(
+                &sources,
+                &dest_dir,
+                SnapshotKind::PreUpdate,
+                &scope_id,
+                &app_version,
+                &now_ms,
+            )
         })?;
-        prune_prefixed_snapshots_in_dir(
+        apply_retention_policy_in_dir(
             &backups_root,
-            PRE_UPDATE_PREFIX,
-            MAX_AUTO_PRE_UPDATE_SNAPSHOTS,
+            BackupRetentionPolicy::default(),
+            &[dest_dir.as_path()],
+            DEFAULT_ORPHAN_TMP_MAX_AGE,
         )?;
         Ok(summary)
     })
@@ -767,12 +941,15 @@ pub(crate) async fn create_pre_update_snapshot(
 
 #[tauri::command]
 pub async fn backup_verify_snapshot(
+    app: AppHandle,
     snapshot_dir: String,
 ) -> Result<SnapshotVerificationReport, String> {
     let trimmed = snapshot_dir.trim().to_string();
     if trimmed.is_empty() {
         return Err("[CRITICAL] 未提供待校验的快照目录路径".to_string());
     }
+    let backup_lock = app.state::<BackupStorageLockState>();
+    let _backup_guard = backup_lock.0.lock().await;
     tauri::async_runtime::spawn_blocking(move || verify_data_snapshot_dir(Path::new(&trimmed)))
         .await
         .map_err(|err| format!("backup verify task failed: {err}"))?
@@ -789,12 +966,15 @@ pub async fn backup_restore_snapshot(
     }
     let sync_lock = app.state::<crate::sync::SyncExecutionLockState>();
     let _sync_guard = sync_lock.0.lock().await;
+    let backup_lock = app.state::<BackupStorageLockState>();
+    let _backup_guard = backup_lock.0.lock().await;
     let task_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let now_ms = crate::timestamp_string();
         let app_version = task_app.package_info().version.to_string();
-        let pre_restore_dir = backups_root_dir(&task_app)?
-            .join(next_snapshot_folder_name(PRE_RESTORE_PREFIX, &now_ms));
+        let backups_root = backups_root_dir(&task_app)?;
+        let pre_restore_dir =
+            backups_root.join(next_snapshot_folder_name(PRE_RESTORE_PREFIX, &now_ms));
         let summary = with_all_store_locks(&task_app, true, || {
             let db_path = crate::local_db::workspace_db_path(&task_app)?;
             crate::local_db::remove_sqlite_sidecar_files(&db_path)?;
@@ -812,10 +992,39 @@ pub async fn backup_restore_snapshot(
         })?;
 
         crate::workspace_runtime::refresh_all_workspace_modules(&task_app, None)?;
+        if let Err(err) = apply_retention_policy_in_dir(
+            &backups_root,
+            BackupRetentionPolicy::default(),
+            &[Path::new(&trimmed), pre_restore_dir.as_path()],
+            DEFAULT_ORPHAN_TMP_MAX_AGE,
+        ) {
+            eprintln!("[TIDYDESK] Post-restore retention cleanup warning: {err}");
+        }
         Ok(summary)
     })
     .await
     .map_err(|err| format!("backup restore task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn backup_delete_snapshot(
+    app: AppHandle,
+    snapshot_dir: String,
+) -> Result<BackupSnapshotOverview, String> {
+    let trimmed = snapshot_dir.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("[CRITICAL] 未提供待删除的快照目录路径".to_string());
+    }
+    let backup_lock = app.state::<BackupStorageLockState>();
+    let _backup_guard = backup_lock.0.lock().await;
+    let task_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let backups_root = backups_root_dir(&task_app)?;
+        delete_snapshot_in_dir(&backups_root, Path::new(&trimmed))?;
+        build_snapshot_overview_in_dir(&backups_root)
+    })
+    .await
+    .map_err(|err| format!("backup delete task failed: {err}"))?
 }
 
 #[cfg(test)]
@@ -978,6 +1187,7 @@ mod tests {
         fs::create_dir_all(&snap_dir).unwrap();
         let evil_manifest = SnapshotManifest {
             version: SNAPSHOT_VERSION,
+            kind: Some(SnapshotKind::Manual),
             created_at_ms: "100".to_string(),
             app_version: "0.0.4".to_string(),
             scope_id: "local".to_string(),
@@ -1254,6 +1464,78 @@ mod tests {
                 .exists());
         }
         assert!(manual_dir.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_snapshot_enforces_root_boundary_and_deletes_valid_or_corrupt_entries() {
+        let root = temp_workspace_dir("delete-guard");
+        let backups_root = root.join("backups");
+        fs::create_dir_all(&backups_root).unwrap();
+
+        let source_file = root.join("quick-notes.json");
+        fs::write(&source_file, b"{}").unwrap();
+
+        let valid_snap = backups_root.join("snapshot-100-1");
+        create_data_snapshot_with_kind(
+            &[BackupSourceSpec {
+                archive_prefix: "quick-notes.json".to_string(),
+                source_path: source_file,
+                is_dir: false,
+            }],
+            &valid_snap,
+            SnapshotKind::Manual,
+            "local",
+            "0.0.17",
+            "100",
+        )
+        .unwrap();
+
+        let corrupt_snap = backups_root.join("pre-update-200-2");
+        fs::create_dir_all(&corrupt_snap).unwrap();
+        fs::write(corrupt_snap.join(SNAPSHOT_MANIFEST_FILE), "broken").unwrap();
+
+        let outside_dir = root.join("live-workspace");
+        fs::create_dir_all(&outside_dir).unwrap();
+        let unrelated_child = backups_root.join("not-a-snapshot");
+        fs::create_dir_all(&unrelated_child).unwrap();
+
+        assert!(delete_snapshot_in_dir(&backups_root, &outside_dir)
+            .unwrap_err()
+            .contains("受控备份根目录之外"));
+        assert!(delete_snapshot_in_dir(&backups_root, &backups_root)
+            .unwrap_err()
+            .contains("受控备份根目录之外"));
+        assert!(delete_snapshot_in_dir(&backups_root, &unrelated_child)
+            .unwrap_err()
+            .contains("不是有效快照目录"));
+        assert!(outside_dir.exists());
+        assert!(unrelated_child.exists());
+
+        delete_snapshot_in_dir(&backups_root, &valid_snap).unwrap();
+        assert!(!valid_snap.exists());
+
+        delete_snapshot_in_dir(&backups_root, &corrupt_snap).unwrap();
+        assert!(!corrupt_snap.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_manifest_without_kind_infers_snapshot_kind_from_folder_name() {
+        let root = temp_workspace_dir("legacy-kind");
+        let snap_dir = root.join("pre-restore-999-1");
+        fs::create_dir_all(&snap_dir).unwrap();
+        fs::write(
+            snap_dir.join(SNAPSHOT_MANIFEST_FILE),
+            r#"{"version":1,"createdAtMs":"999","appVersion":"0.0.16","scopeId":"local","fileCount":0,"totalBytes":0,"files":[]}"#,
+        )
+        .unwrap();
+
+        let list = list_data_snapshots_in_dir(&root).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].kind, SnapshotKind::PreRestore);
 
         let _ = fs::remove_dir_all(&root);
     }

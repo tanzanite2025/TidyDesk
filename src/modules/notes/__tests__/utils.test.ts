@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { QuickNote } from '../../../types/quick-note';
 import {
   appendChecklistLine,
+  collectAllHashtags,
   draftScopeFromSession,
+  extractHashtags,
+  extractUrls,
   formatTimeLabel,
+  isQuickNoteConflictError,
+  noteMatchesFilter,
   noteMatchesQuery,
   parseChecklistItems,
   parseQuickNoteLocalDraft,
@@ -11,6 +16,7 @@ import {
   parseTimestampMs,
   quickNotesDraftStorageKey,
   sortNotes,
+  splitHighlightSegments,
   stickyDraftStorageKey,
   titleFromContent,
   toggleChecklistLine
@@ -155,5 +161,76 @@ describe('notes utils', () => {
     expect(draftScopeFromSession({ activeUserId: 'u1', workspaceId: 'ws1' })).toBe('u1:ws1');
     expect(draftScopeFromSession({ detachedUserId: 'u2', workspaceId: null })).toBe('u2:default');
     expect(draftScopeFromSession({})).toBe('local:default');
+  });
+
+  it('extracts hashtags, safe URLs, highlight segments, and multi-facet filters cleanly', () => {
+    const content =
+      '检查 #发布 与 #TidyDesk-v1，忽略 #123 和 https://example.com/docs#anchor-1，另附 (https://en.wikipedia.org/wiki/Rust_(programming_language))。';
+    expect(extractHashtags('主标题 #工作', content)).toEqual(['工作', '发布', 'TidyDesk-v1']);
+    expect(extractUrls(content)).toEqual([
+      'https://example.com/docs#anchor-1',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+    ]);
+
+    expect(splitHighlightSegments('TidyDesk 快捷记录升级', '快捷 升级')).toEqual([
+      { text: 'TidyDesk ', highlighted: false },
+      { text: '快捷', highlighted: true },
+      { text: '记录', highlighted: false },
+      { text: '升级', highlighted: true }
+    ]);
+
+    const nowMs = String(Date.now());
+    const notes: QuickNote[] = [
+      {
+        id: 'n1',
+        title: '线上排障 #运维',
+        content: '重启服务',
+        pinned: true,
+        favorite: false,
+        createdAt: nowMs,
+        updatedAt: nowMs
+      },
+      {
+        id: 'n2',
+        title: '灵感记录 #产品',
+        content: '做个标签筛选 #运维',
+        pinned: false,
+        favorite: false,
+        createdAt: '100',
+        updatedAt: '100'
+      }
+    ];
+    expect(collectAllHashtags(notes)).toEqual([
+      { tag: '运维', count: 2 },
+      { tag: '产品', count: 1 }
+    ]);
+
+    const stuckSet = new Set(['n2']);
+    expect(
+      noteMatchesFilter(notes[0], {
+        query: '排障',
+        tab: 'starred',
+        tag: '运维',
+        stuckNoteIds: stuckSet
+      })
+    ).toBe(true);
+    expect(
+      noteMatchesFilter(notes[1], {
+        query: '',
+        tab: 'stuck',
+        tag: '产品',
+        stuckNoteIds: stuckSet
+      })
+    ).toBe(true);
+    expect(
+      noteMatchesFilter(notes[1], {
+        query: '',
+        tab: 'today',
+        tag: null,
+        stuckNoteIds: stuckSet
+      })
+    ).toBe(false);
+    expect(isQuickNoteConflictError(new Error('[CONFLICT] mismatch'))).toBe(true);
+    expect(isQuickNoteConflictError(new Error('network error'))).toBe(false);
   });
 });

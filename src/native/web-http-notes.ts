@@ -164,6 +164,11 @@ export function createWebQuickNotesModule(
       if (!existing) {
         throw new Error('[CRITICAL] Quick note not found in mobile sync cache');
       }
+      if (payload.expectedUpdatedAt && existing.updatedAt !== payload.expectedUpdatedAt) {
+        throw new Error(
+          `[CONFLICT] 该记录已在其他端更新（当前版本 ${existing.updatedAt}，编辑基准 ${payload.expectedUpdatedAt}）`
+        );
+      }
       const nextContent = payload.content !== undefined ? payload.content : existing.content;
       const nextTitle =
         payload.title !== undefined

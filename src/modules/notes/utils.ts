@@ -253,3 +253,139 @@ export function parseQuickNoteLocalDraft(raw: string | null): QuickNoteLocalDraf
     savedAt: candidate.savedAt
   };
 }
+
+export type QuickNoteTabFilter = 'all' | 'starred' | 'stuck' | 'today';
+
+export interface HighlightSegment {
+  text: string;
+  highlighted: boolean;
+}
+
+const URL_IN_TEXT_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/gi;
+const HASHTAG_RE = /(?:^|[\s(（【\[])#([\p{L}\p{N}_-]{1,24})/gu;
+
+export function extractUrls(content: string): string[] {
+  if (!content.trim()) return [];
+  const seen = new Set<string>();
+  const results: string[] = [];
+  for (const match of content.matchAll(URL_IN_TEXT_RE)) {
+    let raw = match[0];
+    raw = raw.replace(/[.,;:!?\]}>，。；：！？）】》」]+$/g, '');
+    while (raw.endsWith(')')) {
+      const openCount = (raw.match(/\(/g) || []).length;
+      const closeCount = (raw.match(/\)/g) || []).length;
+      if (closeCount > openCount) {
+        raw = raw.slice(0, -1);
+      } else {
+        break;
+      }
+    }
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      const normalized = parsed.href;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        results.push(normalized);
+      }
+    } catch {
+      // Ignore malformed URL fragments
+    }
+  }
+  return results;
+}
+
+export function extractHashtags(title: string, content: string): string[] {
+  const combined = `${title}\n${content}`.replace(URL_IN_TEXT_RE, ' ');
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const match of combined.matchAll(HASHTAG_RE)) {
+    const tag = match[1];
+    if (!tag || /^\d+$/.test(tag)) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tags.push(tag);
+  }
+  return tags;
+}
+
+export function collectAllHashtags(notes: QuickNote[]): Array<{ tag: string; count: number }> {
+  const counts = new Map<string, { tag: string; count: number }>();
+  for (const note of notes) {
+    for (const tag of extractHashtags(note.title, note.content)) {
+      const key = tag.toLowerCase();
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { tag, count: 1 });
+      }
+    }
+  }
+  return [...counts.values()].sort(
+    (a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN')
+  );
+}
+
+export function noteMatchesFilter(
+  note: QuickNote,
+  options: {
+    query: string;
+    tab: QuickNoteTabFilter;
+    tag: string | null;
+    stuckNoteIds: Set<string>;
+  }
+): boolean {
+  if (options.tab === 'starred' && !note.pinned && !note.favorite) {
+    return false;
+  }
+  if (options.tab === 'stuck' && !options.stuckNoteIds.has(note.id)) {
+    return false;
+  }
+  if (options.tab === 'today' && noteTimeBucket(note) !== 'today') {
+    return false;
+  }
+  if (options.tag) {
+    const wanted = options.tag.toLowerCase();
+    const noteTags = extractHashtags(note.title, note.content);
+    if (!noteTags.some(item => item.toLowerCase() === wanted)) {
+      return false;
+    }
+  }
+  return noteMatchesQuery(note, options.query);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function splitHighlightSegments(text: string, query: string): HighlightSegment[] {
+  if (!text) return [];
+  const terms = [...new Set(query.trim().split(/\s+/).filter(Boolean))].sort(
+    (a, b) => b.length - a.length
+  );
+  if (terms.length === 0) {
+    return [{ text, highlighted: false }];
+  }
+  const re = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
+  const segments: HighlightSegment[] = [];
+  let lastIndex = 0;
+  for (const match of text.matchAll(re)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, idx), highlighted: false });
+    }
+    segments.push({ text: match[0], highlighted: true });
+    lastIndex = idx + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex), highlighted: false });
+  }
+  return segments;
+}
+
+export function isQuickNoteConflictError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.includes('[CONFLICT]');
+}

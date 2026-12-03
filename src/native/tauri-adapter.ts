@@ -31,6 +31,7 @@ import type {
   WorkspaceMemberInfo
 } from '../types/todo';
 import type {
+  BackupSnapshotOverview,
   CaptureOpenedPayload,
   DataRestoreSummary,
   DataSnapshotSummary,
@@ -240,6 +241,7 @@ export function createTauriNativeClient(): NativeClient {
         });
       },
       getShellState: () => invoke<ModuleStatePayload>('windows_get_shell_state'),
+      openExternalUrl: (url: string) => invoke<void>('windows_open_external_url', { url }),
       getPathForFile: () => unavailable('windows.getPathForFile'),
       onModuleState: callback => onTauriEvent<ModuleStatePayload>('module-state', callback)
     },
@@ -317,6 +319,7 @@ export function createTauriNativeClient(): NativeClient {
     },
     backup: {
       listSnapshots: () => invoke<DataSnapshotSummary[]>('backup_list_snapshots'),
+      getOverview: () => invoke<BackupSnapshotOverview>('backup_get_overview'),
       createSnapshot: (targetDir?: string) =>
         invoke<DataSnapshotSummary>('backup_create_snapshot', {
           targetDir: targetDir ?? null
@@ -324,7 +327,9 @@ export function createTauriNativeClient(): NativeClient {
       verifySnapshot: (snapshotDir: string) =>
         invoke<SnapshotVerificationReport>('backup_verify_snapshot', { snapshotDir }),
       restoreSnapshot: (snapshotDir: string) =>
-        invoke<DataRestoreSummary>('backup_restore_snapshot', { snapshotDir })
+        invoke<DataRestoreSummary>('backup_restore_snapshot', { snapshotDir }),
+      deleteSnapshot: (snapshotDir: string) =>
+        invoke<BackupSnapshotOverview>('backup_delete_snapshot', { snapshotDir })
     }
   };
 }

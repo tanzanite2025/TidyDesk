@@ -1,4 +1,5 @@
 import type {
+  BackupSnapshotOverview,
   CaptureOpenedPayload,
   DataRestoreSummary,
   DataSnapshotSummary,
@@ -132,6 +133,7 @@ export interface NativeStickyNotesClient {
 export interface NativeWindowsClient {
   control: (action: WindowAction) => void;
   getShellState?: () => Promise<ModuleStatePayload>;
+  openExternalUrl?: (url: string) => Promise<void>;
   getPathForFile: (file: File) => string;
   onModuleState: (callback: (payload: ModuleStatePayload) => void) => (() => void) | undefined;
 }
@@ -202,9 +204,11 @@ export interface NativeEventsClient {
 
 export interface NativeBackupClient {
   listSnapshots: () => Promise<DataSnapshotSummary[]>;
+  getOverview: () => Promise<BackupSnapshotOverview>;
   createSnapshot: (targetDir?: string) => Promise<DataSnapshotSummary>;
   verifySnapshot: (snapshotDir: string) => Promise<SnapshotVerificationReport>;
   restoreSnapshot: (snapshotDir: string) => Promise<DataRestoreSummary>;
+  deleteSnapshot: (snapshotDir: string) => Promise<BackupSnapshotOverview>;
 }
 
 export interface NativeAccountsClient {

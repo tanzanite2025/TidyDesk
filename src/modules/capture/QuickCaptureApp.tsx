@@ -8,11 +8,11 @@ import { FloatingWindowFrame } from '../shared/FloatingWindowFrame';
  * Standalone floating tool window hosting the Quick Notes editor and card list.
  */
 export const QuickCaptureApp: React.FC = () => {
-  const close = () => {
+  const close = React.useCallback(() => {
     if (nativeClient.isAvailable()) {
       nativeClient.windows.control('close-capture');
     }
-  };
+  }, []);
 
   return (
     <FloatingWindowFrame
@@ -46,14 +46,14 @@ export const QuickCaptureApp: React.FC = () => {
           onClick={close}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-          title="关闭快捷记录"
+          title="关闭快捷记录 (Esc)"
         >
           <X size={16} />
         </button>
       </div>
 
       <div className="flex min-h-0 flex-1 p-4">
-        <QuickNotesPanel />
+        <QuickNotesPanel onRequestCloseWindow={close} />
       </div>
     </FloatingWindowFrame>
   );
