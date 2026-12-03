@@ -341,8 +341,16 @@ fn main() {
             let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_handle, &hide_handle, &settings, &quit])?;
-            let _tray = TrayIconBuilder::new()
+            let tray_icon = app.default_window_icon().cloned().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "[CRITICAL] Default window icon not found for system tray",
+                )
+            })?;
+            let _tray = TrayIconBuilder::with_id("main")
+                .icon(tray_icon)
                 .menu(&menu)
+                .show_menu_on_left_click(false)
                 .tooltip("TidyDesk")
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show_handle" => {
@@ -412,13 +420,18 @@ fn main() {
         .build(tauri::generate_context!());
     match result {
         Ok(app) => {
-            app.run(|app_handle, event| {
-                if matches!(
-                    event,
-                    tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-                ) {
+            app.run(|app_handle, event| match event {
+                tauri::RunEvent::ExitRequested { api, code, .. } => {
+                    if code.is_none() {
+                        api.prevent_exit();
+                        return;
+                    }
                     crate::sticky_notes::mark_app_exiting(app_handle);
                 }
+                tauri::RunEvent::Exit => {
+                    crate::sticky_notes::mark_app_exiting(app_handle);
+                }
+                _ => {}
             });
         }
         Err(err) => {

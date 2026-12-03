@@ -39,7 +39,18 @@ pub(super) fn register_floating_module_lifecycle(
     app: AppHandle,
     module_id: &'static str,
 ) {
+    let window_clone = window.clone();
     window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Err(err) = window_clone.hide() {
+                eprintln!("[TIDYDESK] Failed to hide floating window {module_id} on close: {err}");
+            }
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = sync_floating_module_closed(&app_handle, module_id);
+            });
+        }
         WindowEvent::Destroyed => {
             let app_handle = app.clone();
             tauri::async_runtime::spawn_blocking(move || {

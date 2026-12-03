@@ -200,6 +200,18 @@ fn register_handle_window_lifecycle(app: &AppHandle, window: &WebviewWindow) {
     let app_handle = app.clone();
     let window_clone = window.clone();
     window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Err(err) = window_clone.hide() {
+                eprintln!("[TIDYDESK] Failed to hide handle window on close: {err}");
+            }
+        }
+        WindowEvent::Destroyed => {
+            app_handle
+                .state::<ShellState>()
+                .handle_events_registered
+                .store(false, Ordering::Release);
+        }
         WindowEvent::Moved(_) => {
             schedule_handle_bounds_save(&app_handle, &window_clone);
         }
