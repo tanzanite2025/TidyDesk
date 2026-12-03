@@ -89,8 +89,8 @@ npm run tauri:release
 推荐用 tag 触发发布：
 
 ```bash
-git tag -a v3.5.0 -m "TidyDesk v3.5.0"
-git push origin v3.5.0
+git tag -a v0.0.18 -m "TidyDesk v0.0.18"
+git push origin v0.0.18
 ```
 
 `.github/workflows/release.yml` 会执行：

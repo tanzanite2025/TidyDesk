@@ -13,7 +13,7 @@
 在进入任何阶段编码前，所有实现必须遵守以下约束：
 
 1. **本地桌面能力与云协同能力物理分层**
-   - **纯本机能力**（不上云）：桌面抽屉路径、`.lnk` 快捷方式管理与修复（`files/`、`shortcuts/`）、已安装应用扫描（`apps_classifier/`）、屏幕 GDI 截图与 Win32 分层贴纸（`capture/`、`stickers/`）、系统热键（`hotkeys/`）。
+   - **纯本机能力**（不上云）：屏幕 GDI 截图与 Win32 分层贴纸（`capture/`、`stickers/`）、系统热键（`hotkeys/`）、桌面便签窗口位置与本地托盘/驻留配置（`sticky_notes/`、`resident.rs`）。
    - **云协同数据域**：待办看板、卡片、检查清单、拍照与图片附件（`todos/`）、快捷便签（`quick_notes.rs`）。
 2. **禁止大图片 Base64 内联存储或 IPC 搬运**
    - 图片/照片原图与缩略图必须独立落盘到附件目录并通过 `tidydesk-asset://` 协议读取；严禁将 `data:image/...;base64,...` 写入 `boards.json`、`cards/*.md` 或通过列表 JSON 批量传输。

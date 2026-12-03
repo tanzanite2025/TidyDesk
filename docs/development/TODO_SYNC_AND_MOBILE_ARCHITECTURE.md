@@ -84,7 +84,7 @@ flowchart TD
   Core --> Mobile
 ```
 
-- **后端剥离策略**：将 `src-tauri/src/todos/{model,ranking}`、`sync/`、`accounts/` 从 Win32 API 中解放（首步把 [attachments.rs](../../src-tauri/src/todos/attachments.rs) 的 `BCrypt` 替换为纯 Rust `sha2` crate），让截屏（`capture/`）、桌面贴纸（`stickers/`）、快捷方式抽屉（`files/`、`shortcuts/`）留在桌面特性门控（feature / `cfg(desktop)`）下。
+- **后端剥离策略**：将 `src-tauri/src/todos/{model,ranking}`、`sync/`、`accounts/` 从 Win32 API 中解放（首步把 [attachments.rs](../../src-tauri/src/todos/attachments.rs) 的 `BCrypt` 替换为纯 Rust `sha2` crate），让截屏（`capture/`）、桌面贴纸（`stickers/`）、全局热键（`hotkeys/`）留在桌面特性门控（feature / `cfg(desktop)`）下。
 - **前端 `NativeClient` 与能力开关（Capabilities）**：
   - 保留 [TodoContext.tsx](../../src/context/TodoContext.tsx) 作为无平台假设的状态中枢，为 `NativeClient` 扩充 `capabilities` 描述（如 `canScreenSnip`、`canUseHotkeys`、`platformLayout`）；
   - 手机端隐藏“区域截屏”按钮，仅保留拍照、相册选图与内嵌预览，共用同一套 `addAttachmentBytes`、校验工具与灯箱逻辑。
