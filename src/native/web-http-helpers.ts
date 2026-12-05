@@ -446,6 +446,7 @@ export function createDesktopUnsupportedStubs(): DesktopOnlyNamespaces {
     },
     windows: {
       control: () => undefined,
+      startScreenshot: async () => unsupportedDesktop('windows.startScreenshot'),
       getShellState: async () => ({ expanded: false, activeModule: null }),
       openExternalUrl: async url => {
         if (/^https?:\/\//i.test(url)) {

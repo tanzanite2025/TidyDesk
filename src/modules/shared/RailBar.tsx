@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ListTodo, PencilLine, Scissors, Settings } from 'lucide-react';
+import { AlertTriangle, ListTodo, LoaderCircle, PencilLine, Scissors, Settings } from 'lucide-react';
 import { nativeClient } from '../../native/native-client';
 import type { TodoCounts, TodoUnreadCommentSummary } from '../../types/todo';
 import type { RailModule, WindowAction } from '../../types/tidydesk-api';
@@ -32,6 +32,14 @@ export const RailBar: React.FC = () => {
   const [todoCounts, setTodoCounts] = useState<TodoCounts>({ total: 0, open: 0, done: 0 });
   const [unreadSummary, setUnreadSummary] = useState<TodoUnreadCommentSummary>(EMPTY_UNREAD);
   const [hasPendingUpdate, setHasPendingUpdate] = useState(false);
+  const [isStartingScreenshot, setIsStartingScreenshot] = useState(false);
+  const [screenshotError, setScreenshotError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!screenshotError) return;
+    const timeoutId = window.setTimeout(() => setScreenshotError(null), 8000);
+    return () => window.clearTimeout(timeoutId);
+  }, [screenshotError]);
 
   useEffect(() => {
     let disposed = false;
@@ -109,6 +117,20 @@ export const RailBar: React.FC = () => {
   }, []);
 
   const openModule = (action: WindowAction) => {
+    if (action === 'start-screenshot') {
+      if (isStartingScreenshot) return;
+      setScreenshotError(null);
+      setIsStartingScreenshot(true);
+      void nativeClient.windows.startScreenshot()
+        .catch(err => {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error('[TIDYDESK] Failed to start screenshot from handle:', err);
+          setScreenshotError(message);
+        })
+        .finally(() => setIsStartingScreenshot(false));
+      return;
+    }
+
     if (action === 'open-todos') {
       const leadUnreadCardId =
         activeModule !== 'todos' && unreadSummary.unreadTotal > 0
@@ -185,7 +207,7 @@ export const RailBar: React.FC = () => {
         className="h-full w-full rounded-[20px] border border-slate-400/85 bg-slate-50/[0.97] text-slate-800 shadow-[0_6px_16px_-2px_rgba(15,23,42,0.24),0_2px_6px_-1px_rgba(15,23,42,0.16),0_0_0_1px_rgba(15,23,42,0.12)] ring-1 ring-inset ring-white/95"
       >
         <div
-          className="flex h-full w-full flex-col overflow-hidden rounded-[19px]"
+          className="relative flex h-full w-full flex-col overflow-hidden rounded-[19px]"
           style={{
             WebkitAppRegion: 'drag',
             WebkitMaskImage: '-webkit-radial-gradient(white, white)'
@@ -205,6 +227,7 @@ export const RailBar: React.FC = () => {
           >
             {items.map(item => {
               const isActive = activeModule === item.id;
+              const isScreenshotError = item.id === 'screenshot' && Boolean(screenshotError);
               return (
                 <button
                   key={item.id}
@@ -212,11 +235,18 @@ export const RailBar: React.FC = () => {
                   onClick={() => openModule(item.action)}
                   data-testid={`rail-${item.id}`}
                   className={`relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-all duration-150 active:scale-[0.95] ${
-                    isActive ? item.accentActive : item.accentIdle
+                    isScreenshotError
+                      ? 'border-rose-500 bg-rose-100 text-rose-700 ring-2 ring-rose-200/80'
+                      : isActive ? item.accentActive : item.accentIdle
                   }`}
-                  title={item.title}
+                  title={isScreenshotError ? `截图启动失败：${screenshotError}` : item.title}
+                  disabled={item.id === 'screenshot' && isStartingScreenshot}
                 >
-                  {item.icon}
+                  {item.id === 'screenshot' && isStartingScreenshot
+                    ? <LoaderCircle className="animate-spin" size={20} strokeWidth={2} />
+                    : isScreenshotError
+                      ? <AlertTriangle size={20} strokeWidth={2} />
+                      : item.icon}
                   {item.badge && (
                     <span className="pointer-events-none absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-black leading-4 text-white shadow-sm ring-2 ring-white">
                       {item.badge}
@@ -252,6 +282,19 @@ export const RailBar: React.FC = () => {
               );
             })}
           </div>
+          {screenshotError && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="pointer-events-none absolute bottom-4 left-4 right-4 z-20 rounded-lg border border-rose-300 bg-white/95 px-2 py-1.5 text-[9px] leading-3 text-rose-800 shadow-lg"
+            >
+              <div className="mb-0.5 flex items-center gap-1 font-bold">
+                <AlertTriangle size={10} />
+                <span>截图启动失败</span>
+              </div>
+              <p className="max-h-9 overflow-hidden break-words">{screenshotError}</p>
+            </div>
+          )}
         </div>
       </div>
     </div>

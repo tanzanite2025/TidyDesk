@@ -94,6 +94,90 @@ pub struct SnipCaptureState {
     pub snip_target: Mutex<SnipTarget>,
 }
 
+struct SnipSessionStartGuard {
+    app: AppHandle,
+    target: SnipTarget,
+    recover_windows_on_drop: bool,
+    close_snip_window_on_drop: bool,
+    committed: bool,
+}
+
+impl SnipSessionStartGuard {
+    fn reserve_snip_session_or_return_guard(
+        app: &AppHandle,
+        target: SnipTarget,
+    ) -> Result<Self, String> {
+        let state = app.state::<SnipCaptureState>();
+        if state.capture_in_flight.load(Ordering::Acquire) {
+            return Err("截屏选区或导出正在进行中，请先完成或按 Esc 取消".to_string());
+        }
+        state
+            .snip_session_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| "截屏选区或导出正在进行中，请先完成或按 Esc 取消".to_string())?;
+
+        // Close the small race where a selection starts while this session is being reserved.
+        if state.capture_in_flight.load(Ordering::Acquire) {
+            state.snip_session_active.store(false, Ordering::Release);
+            return Err("截屏选区或导出正在进行中，请先完成或按 Esc 取消".to_string());
+        }
+
+        Ok(Self {
+            app: app.clone(),
+            target,
+            recover_windows_on_drop: false,
+            close_snip_window_on_drop: false,
+            committed: false,
+        })
+    }
+
+    fn mark_windows_for_recovery_on_start_failure(&mut self) {
+        self.recover_windows_on_drop = true;
+    }
+
+    fn mark_snip_window_for_close_on_start_failure(&mut self) {
+        self.close_snip_window_on_drop = true;
+    }
+
+    fn keep_snip_session_active_after_success(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for SnipSessionStartGuard {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+
+        self.app
+            .state::<SnipCaptureState>()
+            .snip_session_active
+            .store(false, Ordering::Release);
+
+        if self.close_snip_window_on_drop {
+            if let Err(err) = crate::tool_windows::close_snip_window(&self.app) {
+                eprintln!("[TIDYDESK] Failed to close snip window after startup failure: {err}");
+            }
+        }
+        let _ = take_snip_target(&self.app);
+        if let Err(err) = clear_frozen_background(&self.app) {
+            eprintln!("[TIDYDESK] Failed to clear snip background after startup failure: {err}");
+        }
+
+        if self.recover_windows_on_drop {
+            let recovery = if matches!(self.target, SnipTarget::TodoCard { .. }) {
+                crate::tool_windows::show_todo_window_after_snip(&self.app)
+            } else {
+                crate::shell::recover_shell_windows(&self.app)
+            };
+            if let Err(err) = recovery {
+                eprintln!("[TIDYDESK] Failed to recover windows after snip startup failure: {err}");
+            }
+        }
+    }
+}
+
 fn snip_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -179,37 +263,33 @@ pub fn open_snip_window_for_todo_card(
     card_id: String,
     subtask_id: Option<String>,
 ) -> Result<(), String> {
-    if is_snip_session_busy(app) {
-        return Err("截屏正在进行中，请先完成或按 Esc 取消当前截屏".to_string());
-    }
+    let target = SnipTarget::TodoCard {
+        card_id,
+        subtask_id,
+    };
+    let mut session_guard =
+        SnipSessionStartGuard::reserve_snip_session_or_return_guard(app, target.clone())?;
+    session_guard.mark_windows_for_recovery_on_start_failure();
     crate::tool_windows::hide_todo_window_for_snip(app)?;
     std::thread::sleep(Duration::from_millis(50));
-    if let Err(err) = open_snip_window_with_target(
-        app,
-        SnipTarget::TodoCard {
-            card_id,
-            subtask_id,
-        },
-    ) {
-        app.state::<SnipCaptureState>()
-            .snip_session_active
-            .store(false, Ordering::Release);
-        let _ = take_snip_target(app);
-        let _ = clear_frozen_background(app);
-        let _ = crate::tool_windows::show_todo_window_after_snip(app);
-        return Err(err);
-    }
-    Ok(())
+    open_snip_window_with_reserved_session(app, target, session_guard)
 }
 
 fn open_snip_window_with_target(app: &AppHandle, target: SnipTarget) -> Result<(), String> {
-    if is_snip_session_busy(app) {
-        return Err("截屏选区或导出正在进行中，请先完成或按 Esc 取消".to_string());
-    }
+    let session_guard =
+        SnipSessionStartGuard::reserve_snip_session_or_return_guard(app, target.clone())?;
+    open_snip_window_with_reserved_session(app, target, session_guard)
+}
 
+fn open_snip_window_with_reserved_session(
+    app: &AppHandle,
+    target: SnipTarget,
+    mut session_guard: SnipSessionStartGuard,
+) -> Result<(), String> {
     let is_sticker_target = !matches!(target, SnipTarget::TodoCard { .. });
     let monitor = snip_open_monitor(app)?;
     if is_sticker_target {
+        session_guard.mark_windows_for_recovery_on_start_failure();
         crate::shell::hide_shell_windows_for_snip(app)?;
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -222,7 +302,6 @@ fn open_snip_window_with_target(app: &AppHandle, target: SnipTarget) -> Result<(
             .map_err(|_| "failed to lock snip target".to_string())?;
         *target_guard = target;
     }
-    state.snip_session_active.store(true, Ordering::Release);
 
     // 在打开窗口之前，先静默截取全屏
     let rect = SnipRectPayload {
@@ -269,15 +348,9 @@ fn open_snip_window_with_target(app: &AppHandle, target: SnipTarget) -> Result<(
         }
     }
 
-    if let Err(err) = crate::tool_windows::open_snip_window(app) {
-        state.snip_session_active.store(false, Ordering::Release);
-        let recovered_target = take_snip_target(app);
-        let _ = clear_frozen_background(app);
-        if is_sticker_target || !matches!(recovered_target, SnipTarget::TodoCard { .. }) {
-            let _ = crate::shell::recover_shell_windows(app);
-        }
-        return Err(err);
-    }
+    session_guard.mark_snip_window_for_close_on_start_failure();
+    crate::tool_windows::open_snip_window(app)?;
+    session_guard.keep_snip_session_active_after_success();
     Ok(())
 }
 

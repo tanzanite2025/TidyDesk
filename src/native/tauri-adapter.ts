@@ -240,6 +240,7 @@ export function createTauriNativeClient(): NativeClient {
           console.error('[TIDYDESK] Failed windows_control:', err);
         });
       },
+      startScreenshot: () => invoke<void>('windows_control', { payload: { action: 'start-screenshot' } }),
       getShellState: () => invoke<ModuleStatePayload>('windows_get_shell_state'),
       openExternalUrl: (url: string) => invoke<void>('windows_open_external_url', { url }),
       getPathForFile: () => unavailable('windows.getPathForFile'),

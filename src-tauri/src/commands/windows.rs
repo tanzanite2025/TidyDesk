@@ -138,9 +138,14 @@ pub async fn windows_control(
         }
         "start-screenshot" => {
             let app_handle = app.clone();
-            tauri::async_runtime::spawn_blocking(move || open_snip_window(&app_handle))
-                .await
-                .map_err(|err| format!("start screenshot task failed: {err}"))??;
+            let start_result =
+                tauri::async_runtime::spawn_blocking(move || open_snip_window(&app_handle))
+                    .await
+                    .map_err(|err| format!("start screenshot task failed: {err}"))?;
+            if let Err(err) = start_result {
+                crate::stickers::notify_sticker_message(&app, "截图启动失败", &err);
+                return Err(err);
+            }
         }
         _ => return Err(format!("Unsupported window action: {}", payload.action)),
     }

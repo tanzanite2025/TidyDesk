@@ -132,6 +132,7 @@ export interface NativeStickyNotesClient {
 
 export interface NativeWindowsClient {
   control: (action: WindowAction) => void;
+  startScreenshot: () => Promise<void>;
   getShellState?: () => Promise<ModuleStatePayload>;
   openExternalUrl?: (url: string) => Promise<void>;
   getPathForFile: (file: File) => string;
