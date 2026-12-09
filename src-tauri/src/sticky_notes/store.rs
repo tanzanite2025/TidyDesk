@@ -161,8 +161,7 @@ pub(crate) fn migrate_sticky_notes_json_if_needed(
 
     let (stickies, _) = read_sticky_notes_from_path(&legacy_path.to_path_buf(), monitors, primary)?;
     {
-        let tx = conn
-            .transaction()
+        let tx = crate::local_db::begin_immediate_tx(conn)
             .map_err(|err| format!("开启 sticky_notes 迁移事务失败: {err}"))?;
         let existing: i64 = tx
             .query_row("SELECT COUNT(*) FROM sticky_notes", [], |r| r.get(0))
@@ -266,8 +265,7 @@ fn write_sticky_notes_in_conn(
     conn: &mut Connection,
     stickies: &[StickyNoteRecord],
 ) -> Result<(), String> {
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启 sticky_notes 写入事务失败: {err}"))?;
     tx.execute("DELETE FROM sticky_notes", [])
         .map_err(|err| format!("清理 sticky_notes 表失败: {err}"))?;

@@ -1,7 +1,52 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
+
+static INITIALIZED_DB_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static DB_INIT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn initialized_db_paths() -> &'static Mutex<HashSet<PathBuf>> {
+    INITIALIZED_DB_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn db_init_lock() -> &'static Mutex<()> {
+    DB_INIT_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn normalize_db_cache_key(db_path: &Path) -> PathBuf {
+    if let (Some(parent), Some(file_name)) = (db_path.parent(), db_path.file_name()) {
+        if let Ok(canon_parent) = fs::canonicalize(parent) {
+            return canon_parent.join(file_name);
+        }
+    }
+    db_path.to_path_buf()
+}
+
+/// Clear cached schema-initialization state for `db_path` (e.g. after restoring a DB snapshot).
+pub fn invalidate_workspace_db_init_cache(db_path: &Path) {
+    if let Ok(mut guard) = initialized_db_paths().lock() {
+        guard.remove(db_path);
+        guard.remove(&normalize_db_cache_key(db_path));
+    }
+}
+
+/// Begin an immediate SQLite write transaction so `busy_timeout` applies upfront instead of failing on read-to-write lock upgrade.
+pub fn begin_immediate_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+}
+
+fn configure_workspace_connection(conn: &Connection) -> Result<(), String> {
+    conn.busy_timeout(std::time::Duration::from_millis(5000))
+        .map_err(|err| format!("设置 SQLite busy_timeout 失败: {err}"))?;
+    conn.pragma_update(None, "synchronous", "NORMAL")
+        .map_err(|err| format!("设置 SQLite synchronous 失败: {err}"))?;
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .map_err(|err| format!("开启 SQLite foreign_keys 失败: {err}"))?;
+    Ok(())
+}
 
 const LOCAL_DB_FILENAME: &str = "tidydesk-local.db";
 const WORKSPACE_DB_FILENAME: &str = "tidydesk-workspace.db";
@@ -139,27 +184,46 @@ pub fn workspace_db_path_for(
     Ok(dir.join(WORKSPACE_DB_FILENAME))
 }
 
-/// Open a WAL-mode SQLite connection at `db_path` and apply idempotent schema migrations.
+/// Open a WAL-mode SQLite connection at `db_path` and apply idempotent schema migrations once per process/path.
 pub fn open_workspace_db_at(db_path: &Path) -> Result<Connection, String> {
     if let Some(parent) = db_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|err| format!("创建本地数据库目录失败 {}: {err}", parent.display()))?;
     }
 
+    let cache_key = normalize_db_cache_key(db_path);
+    let already_initialized = db_path.is_file()
+        && initialized_db_paths()
+            .lock()
+            .map_err(|_| "[CRITICAL] 初始化数据库缓存锁已损坏".to_string())?
+            .contains(&cache_key);
+
     let mut conn = Connection::open(db_path)
         .map_err(|err| format!("打开本地 SQLite 数据库失败 {}: {err}", db_path.display()))?;
+    configure_workspace_connection(&conn)?;
+
+    if already_initialized {
+        return Ok(conn);
+    }
+
+    let _init_guard = db_init_lock()
+        .lock()
+        .map_err(|_| "[CRITICAL] 数据库初始化互斥锁已损坏".to_string())?;
+
+    let rechecked_initialized = db_path.is_file()
+        && initialized_db_paths()
+            .lock()
+            .map_err(|_| "[CRITICAL] 初始化数据库缓存锁已损坏".to_string())?
+            .contains(&cache_key);
+    if rechecked_initialized {
+        return Ok(conn);
+    }
+
     conn.pragma_update(None, "journal_mode", "WAL")
         .map_err(|err| format!("开启 SQLite WAL 模式失败: {err}"))?;
-    conn.pragma_update(None, "synchronous", "NORMAL")
-        .map_err(|err| format!("设置 SQLite synchronous 失败: {err}"))?;
-    conn.pragma_update(None, "foreign_keys", "ON")
-        .map_err(|err| format!("开启 SQLite foreign_keys 失败: {err}"))?;
-    conn.busy_timeout(std::time::Duration::from_millis(5000))
-        .map_err(|err| format!("设置 SQLite busy_timeout 失败: {err}"))?;
 
-    let tx = conn
-        .transaction()
-        .map_err(|err| format!("开启数据库迁移事务失败: {err}"))?;
+    let tx =
+        begin_immediate_tx(&mut conn).map_err(|err| format!("开启数据库迁移事务失败: {err}"))?;
     tx.execute_batch(SCHEMA_V1_SQL)
         .map_err(|err| format!("初始化本地 SQLite Schema v1 失败: {err}"))?;
     tx.execute(
@@ -206,6 +270,11 @@ pub fn open_workspace_db_at(db_path: &Path) -> Result<Connection, String> {
     .map_err(|err| format!("记录 Schema Migration v4 失败: {err}"))?;
     tx.commit()
         .map_err(|err| format!("提交数据库迁移事务失败: {err}"))?;
+
+    initialized_db_paths()
+        .lock()
+        .map_err(|_| "[CRITICAL] 初始化数据库缓存锁已损坏".to_string())?
+        .insert(cache_key);
 
     Ok(conn)
 }
@@ -264,6 +333,7 @@ pub fn checkpoint_all_active_dbs(app: &AppHandle) -> Result<(), String> {
 
 /// Remove `-wal` and `-shm` sidecars around a replaced `.db` file after snapshot restore.
 pub fn remove_sqlite_sidecar_files(db_path: &Path) -> Result<(), String> {
+    invalidate_workspace_db_init_cache(db_path);
     for suffix in ["-wal", "-shm"] {
         let sidecar = PathBuf::from(format!("{}{suffix}", db_path.to_string_lossy()));
         if sidecar.exists() {
@@ -565,6 +635,65 @@ mod tests {
         assert_eq!(drafts_count, 0);
 
         drop(v4_conn);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn concurrent_open_and_write_never_fails_on_schema_migration_or_lock_upgrade() {
+        let db_path = temp_db_path("concurrent-open");
+        let dir = db_path.parent().unwrap().to_path_buf();
+        let thread_count = 8;
+        let iterations = 25;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(thread_count));
+
+        let handles: Vec<_> = (0..thread_count)
+            .map(|tid| {
+                let path = db_path.clone();
+                let sync_start = barrier.clone();
+                std::thread::spawn(move || {
+                    sync_start.wait();
+                    for iter in 0..iterations {
+                        let mut conn = open_workspace_db_at(&path).unwrap_or_else(|err| {
+                            panic!("thread {tid} iter {iter} open failed: {err}")
+                        });
+                        let tx = begin_immediate_tx(&mut conn).unwrap_or_else(|err| {
+                            panic!("thread {tid} iter {iter} begin_immediate_tx failed: {err}")
+                        });
+                        let _existing: Option<String> = tx
+                            .query_row(
+                                "SELECT value FROM db_meta WHERE key = ?1",
+                                [format!("k-{tid}")],
+                                |r| r.get(0),
+                            )
+                            .ok();
+                        tx.execute(
+                            "INSERT OR REPLACE INTO db_meta (key, value) VALUES (?1, ?2)",
+                            rusqlite::params![format!("k-{tid}"), format!("{iter}")],
+                        )
+                        .unwrap_or_else(|err| {
+                            panic!("thread {tid} iter {iter} write failed: {err}")
+                        });
+                        tx.commit().unwrap_or_else(|err| {
+                            panic!("thread {tid} iter {iter} commit failed: {err}")
+                        });
+                    }
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        // Cache invalidation allows re-running idempotent checks cleanly (e.g. after snapshot restore)
+        invalidate_workspace_db_init_cache(&db_path);
+        let conn = open_workspace_db_at(&db_path).unwrap();
+        for tid in 0..thread_count {
+            let val = get_meta_flag(&conn, &format!("k-{tid}")).unwrap();
+            assert_eq!(val.as_deref(), Some("24"));
+        }
+
+        drop(conn);
         let _ = fs::remove_dir_all(dir);
     }
 }

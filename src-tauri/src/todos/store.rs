@@ -154,8 +154,7 @@ fn insert_todo_card_in_conn(
     let card_id = card["id"]
         .as_str()
         .ok_or_else(|| "[CRITICAL] Todo card missing id".to_string())?;
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启新增待办 SQLite 事务失败: {err}"))?;
     sync_active_board_in_tx(&tx, index)?;
     upsert_card_row_in_tx(&tx, card, active_board_id)?;
@@ -178,8 +177,7 @@ fn update_todo_card_in_conn(
     let card_id = card["id"]
         .as_str()
         .ok_or_else(|| "[CRITICAL] Todo card missing id".to_string())?;
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启更新待办 SQLite 事务失败: {err}"))?;
     sync_active_board_in_tx(&tx, index)?;
     upsert_card_row_in_tx(&tx, card, active_board_id)?;
@@ -201,8 +199,7 @@ fn delete_todo_card_in_conn(
     tombstone_card: Option<&Value>,
 ) -> Result<(), String> {
     let active_board_id = index["activeBoardId"].as_str().unwrap_or("default-board");
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启删除待办 SQLite 事务失败: {err}"))?;
     sync_active_board_in_tx(&tx, index)?;
     if let Some(tombstone) = tombstone_card {
@@ -242,8 +239,7 @@ fn write_todo_index_and_contents_in_conn_with_meta(
         .unwrap_or("default-board")
         .to_string();
 
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启待办 SQLite 事务失败: {err}"))?;
 
     tx.execute("DELETE FROM todo_boards", [])
@@ -566,8 +562,7 @@ fn update_todo_cards_batch_in_conn(
         return Ok(());
     }
     let active_board_id = index["activeBoardId"].as_str().unwrap_or("default-board");
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启批量更新待办 SQLite 事务失败: {err}"))?;
     sync_active_board_in_tx(&tx, index)?;
     for card in updated_cards {
@@ -602,8 +597,7 @@ pub(crate) fn update_todo_card_with_spawned_in_db(
     let spawned_id = spawned_card["id"]
         .as_str()
         .ok_or_else(|| "[CRITICAL] Spawned recurring card missing id".to_string())?;
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(&mut conn)
         .map_err(|err| format!("开启重复任务派生 SQLite 事务失败: {err}"))?;
     sync_active_board_in_tx(&tx, index)?;
     upsert_card_row_in_tx(&tx, updated_card, active_board_id)?;
@@ -665,8 +659,7 @@ pub(crate) fn clear_todos_tables_in_db(db_path: &Path) -> Result<(), String> {
         return Ok(());
     }
     let mut conn = crate::local_db::open_workspace_db_at(db_path)?;
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(&mut conn)
         .map_err(|err| format!("开启工作区清理事务失败: {err}"))?;
     tx.execute("DELETE FROM todo_boards", [])
         .map_err(|err| format!("清理工作区看板表失败: {err}"))?;

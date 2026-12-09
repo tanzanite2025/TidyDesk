@@ -184,8 +184,7 @@ pub(crate) fn migrate_quick_notes_json_if_needed(
     };
 
     {
-        let tx = conn
-            .transaction()
+        let tx = crate::local_db::begin_immediate_tx(conn)
             .map_err(|err| format!("开启 quick_notes 迁移事务失败: {err}"))?;
         let existing: i64 = tx
             .query_row("SELECT COUNT(*) FROM quick_notes", [], |r| r.get(0))
@@ -264,8 +263,7 @@ fn read_quick_notes_from_conn(conn: &Connection) -> Result<Vec<QuickNote>, Strin
 
 #[cfg(test)]
 fn write_quick_notes_in_conn(conn: &mut Connection, notes: &[QuickNote]) -> Result<(), String> {
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启 quick_notes 写入事务失败: {err}"))?;
     tx.execute("DELETE FROM quick_notes", [])
         .map_err(|err| format!("清理 quick_notes 表失败: {err}"))?;
@@ -331,8 +329,7 @@ fn apply_quick_notes_batch_in_conn(
     upserts: &[&QuickNote],
     removed_ids: &[String],
 ) -> Result<(), String> {
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启 quick_notes 批量增量事务失败: {err}"))?;
     for id in removed_ids {
         tx.execute("DELETE FROM quick_notes WHERE id = ?1", [id])

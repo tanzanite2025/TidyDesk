@@ -143,8 +143,7 @@ pub(crate) fn migrate_outbox_json_if_needed(
 
     let entries = read_legacy_outbox_json(legacy_path)?;
     {
-        let tx = conn
-            .transaction()
+        let tx = crate::local_db::begin_immediate_tx(conn)
             .map_err(|err| format!("开启 sync_outbox 迁移事务失败: {err}"))?;
         let existing_count: i64 = tx
             .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
@@ -235,8 +234,7 @@ fn enqueue_outbox_batch_in_conn(
     updated_at: &str,
     items: &[OutboxBatchItem],
 ) -> Result<(), String> {
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启 sync_outbox 写入事务失败: {err}"))?;
     let mut current_count: usize = usize::try_from(
         tx.query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| {
@@ -424,8 +422,7 @@ pub fn remove_acked_outbox_entries(
         .lock()
         .map_err(|_| "failed to lock sync outbox state".to_string())?;
     let mut conn = open_migrated_outbox_conn(&db_path, &legacy_path)?;
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(&mut conn)
         .map_err(|err| format!("开启 sync_outbox 确认清理事务失败: {err}"))?;
     for (kind, id, sent_at) in acked_keys {
         tx.execute(

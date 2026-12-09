@@ -257,8 +257,7 @@ pub(crate) fn import_comments_into_conn(
     if comments.is_empty() || allowed_card_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启导入评论事务失败: {err}"))?;
     let mut imported = Vec::new();
     for cmt in comments {
@@ -471,8 +470,7 @@ pub(crate) fn mark_all_comments_read_in_conn(
         return Ok(0);
     }
 
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启批量已读事务失败: {err}"))?;
     for cid in &card_ids {
         mark_card_comments_read_in_conn(&tx, cid, now)?;
@@ -732,8 +730,7 @@ pub(crate) fn apply_synced_card_comments_in_conn(
     actor_id: &str,
     now: &str,
 ) -> Result<ApplySyncedCommentsResult, String> {
-    let tx = conn
-        .transaction()
+    let tx = crate::local_db::begin_immediate_tx(conn)
         .map_err(|err| format!("开启评论同步事务失败: {err}"))?;
     let mut affected_card_ids: Vec<String> = Vec::new();
     let mut seen_cards: HashSet<String> = HashSet::new();
@@ -1481,6 +1478,81 @@ mod tests {
             let _ = fs::remove_dir_all(parent);
         }
         if let Some(parent) = target_db_path.parent() {
+            let _ = fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn concurrent_mark_read_and_sync_comments_never_fail_with_database_locked() {
+        let db_path = temp_comment_db("concurrent-read-sync");
+        {
+            let conn = open_workspace_db_at(&db_path).unwrap();
+            insert_comment_in_conn(&conn, "card-1", "初始评论", None, "bob", "Bob", "1000")
+                .unwrap();
+        }
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let path_sync = db_path.clone();
+        let b_sync = barrier.clone();
+        let sync_thread = std::thread::spawn(move || {
+            b_sync.wait();
+            for idx in 0..30 {
+                let mut conn = open_workspace_db_at(&path_sync).unwrap();
+                let ts = (2000 + idx).to_string();
+                let remote = vec![json!({
+                    "id": format!("remote-{idx}"),
+                    "cardId": "card-1",
+                    "authorId": "bob",
+                    "authorName": "Bob",
+                    "body": format!("同步评论 {idx}"),
+                    "mentions": [],
+                    "createdAt": ts,
+                    "updatedAt": ts,
+                })];
+                apply_synced_card_comments_in_conn(
+                    &mut conn,
+                    &remote,
+                    &[],
+                    &HashSet::new(),
+                    "alice",
+                    &ts,
+                )
+                .unwrap_or_else(|err| panic!("sync iter {idx} failed: {err}"));
+            }
+        });
+
+        let path_mark = db_path.clone();
+        let b_mark = barrier.clone();
+        let mark_thread = std::thread::spawn(move || {
+            b_mark.wait();
+            for idx in 0..30 {
+                let mut conn = open_workspace_db_at(&path_mark).unwrap();
+                let now = (2100 + idx).to_string();
+                mark_card_comments_read_in_conn(&conn, "card-1", &now)
+                    .unwrap_or_else(|err| panic!("mark card read iter {idx} failed: {err}"));
+                if idx % 3 == 0 {
+                    mark_all_comments_read_in_conn(&mut conn, &now)
+                        .unwrap_or_else(|err| panic!("mark all read iter {idx} failed: {err}"));
+                }
+            }
+        });
+
+        let path_read = db_path.clone();
+        let b_read = barrier.clone();
+        let read_thread = std::thread::spawn(move || {
+            b_read.wait();
+            for idx in 0..30 {
+                let conn = open_workspace_db_at(&path_read).unwrap();
+                read_unread_comment_summary_from_conn(&conn, "alice")
+                    .unwrap_or_else(|err| panic!("read summary iter {idx} failed: {err}"));
+            }
+        });
+
+        sync_thread.join().unwrap();
+        mark_thread.join().unwrap();
+        read_thread.join().unwrap();
+
+        if let Some(parent) = db_path.parent() {
             let _ = fs::remove_dir_all(parent);
         }
     }
