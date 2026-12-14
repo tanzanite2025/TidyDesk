@@ -51,37 +51,6 @@ pub fn set_window_dwm_transitions_disabled(
     Ok(())
 }
 
-/// Flush pending DWM composition frames so hidden windows disappear cleanly before GDI capture.
-pub fn flush_dwm_compositor() {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Graphics::Dwm::DwmFlush;
-        unsafe {
-            let _ = DwmFlush();
-            let _ = DwmFlush();
-        }
-    }
-}
-
-/// Temporarily hide visible shell & tool windows before capturing a desktop snip without mutating `ShellState`,
-/// allowing `recover_shell_windows` to restore the exact prior layout when snip completes or cancels.
-pub fn hide_shell_windows_for_snip(app: &AppHandle) -> Result<(), String> {
-    let mut hid_any = false;
-    for label in [HANDLE_WINDOW_LABEL, "todos", "capture", "settings"] {
-        if let Some(window) = app.get_webview_window(label) {
-            if window.is_visible().unwrap_or(true) {
-                set_window_dwm_transitions_disabled(&window, true)?;
-                window.hide().map_err(|err| err.to_string())?;
-                hid_any = true;
-            }
-        }
-    }
-    if hid_any {
-        flush_dwm_compositor();
-    }
-    Ok(())
-}
-
 pub fn set_handle_always_on_top(app: &AppHandle, always_on_top: bool) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(HANDLE_WINDOW_LABEL) {
         window

@@ -285,13 +285,7 @@ fn open_snip_window_with_reserved_session(
     target: SnipTarget,
     mut session_guard: SnipSessionStartGuard,
 ) -> Result<(), String> {
-    let is_sticker_target = !matches!(target, SnipTarget::TodoCard { .. });
     let monitor = snip_open_monitor(app)?;
-    if is_sticker_target {
-        session_guard.mark_windows_for_recovery_on_start_failure();
-        crate::shell::hide_shell_windows_for_snip(app)?;
-        std::thread::sleep(Duration::from_millis(50));
-    }
 
     let state = app.state::<SnipCaptureState>();
     {
