@@ -799,19 +799,35 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     const now = new Date();
     const nowDate = localIsoDate(0, now);
     const nowTime = localHmTime(now);
-    const dueDateHasPassed = Boolean(dueDate && dueDate < nowDate);
-    const dueTimeHasPassed = Boolean(dueDate === nowDate && dueTime && dueTime < nowTime);
+    const scheduleIsHydrated =
+      mode !== 'detail' ||
+      (!isLoadingDetail && detailCard?.id === selectedCardSummary?.id);
+    const currentDueDate = scheduleIsHydrated
+      ? dueDate
+      : normalizeDueDateInput(activeCard?.dueDate) ?? '';
+    const currentDueTime = scheduleIsHydrated
+      ? dueTime
+      : normalizeDueTimeInput(activeCard?.dueTime) ?? '';
+    const dueDateHasPassed = Boolean(currentDueDate && currentDueDate < nowDate);
+    const dueTimeHasPassed = Boolean(
+      currentDueDate === nowDate && currentDueTime && currentDueTime < nowTime
+    );
     const scheduleWasAdjusted = dueDateHasPassed || dueTimeHasPassed;
     const patch = {
       startDate: nowDate,
       startTime: nowTime,
+      ...(!scheduleIsHydrated
+        ? { dueDate: currentDueDate, dueTime: currentDueTime }
+        : {}),
       ...(dueDateHasPassed ? { dueDate: nowDate, dueTime: nowTime } : {}),
       ...(dueTimeHasPassed ? { dueTime: nowTime } : {})
     };
 
     commitScheduleField(
       patch,
-      scheduleWasAdjusted ? '已将开始时间设为此刻，并把已过期的截止时间调整到此刻。' : undefined
+      scheduleWasAdjusted
+        ? '已将开始时间设为此刻，并把已过期的截止时间调整到此刻。'
+        : '开始时间已设为此刻。'
     );
   };
 
