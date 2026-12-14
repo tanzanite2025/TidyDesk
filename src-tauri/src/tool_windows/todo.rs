@@ -4,9 +4,9 @@ use super::{
     sync_floating_module_closed,
 };
 use crate::shell::{
-    ensure_window_in_available_monitors, flush_dwm_compositor, set_window_dwm_transitions_disabled,
-    shell_snapshot, todo_window_bounds, update_active_module, webview_url_for_mode,
-    with_window_build_lock, ShellState, TODO_MIN_LOGICAL_HEIGHT, TODO_MIN_LOGICAL_WIDTH,
+    ensure_window_in_available_monitors, set_window_dwm_transitions_disabled, shell_snapshot,
+    todo_window_bounds, update_active_module, webview_url_for_mode, with_window_build_lock,
+    ShellState, TODO_MIN_LOGICAL_HEIGHT, TODO_MIN_LOGICAL_WIDTH,
 };
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -109,15 +109,6 @@ fn close_todo_window_internal(app: &AppHandle) -> Result<(), String> {
         window.hide().map_err(|err| err.to_string())?;
     }
     sync_todo_window_closed(app)
-}
-
-pub fn hide_todo_window_for_snip(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(TODO_WINDOW_LABEL) {
-        set_window_dwm_transitions_disabled(&window, true)?;
-        window.hide().map_err(|err| err.to_string())?;
-        flush_dwm_compositor();
-    }
-    Ok(())
 }
 
 pub fn show_todo_window_after_snip(app: &AppHandle) -> Result<(), String> {

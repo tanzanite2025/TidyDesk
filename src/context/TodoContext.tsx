@@ -267,7 +267,9 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
   const cardsByColumn = useMemo(() => {
     if (!board) return {};
 
-    const activeCards = cards.filter(card => !card.archived && !card.deletedAt);
+    const activeCards = cards.filter(
+      card => !card.archived && (card.deletedAt === null || card.deletedAt === undefined)
+    );
     const grouped: Record<string, TodoCard[]> = {};
 
     for (const column of board.columns) {

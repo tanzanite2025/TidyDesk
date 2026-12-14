@@ -741,8 +741,9 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   };
 
   const commitScheduleField = (
-    patch: Partial<{ startDate: string; startTime: string; dueDate: string; dueTime: string }>
-  ) => {
+    patch: Partial<{ startDate: string; startTime: string; dueDate: string; dueTime: string }>,
+    successNotice?: string
+  ): boolean => {
     const nextStartDate = patch.startDate !== undefined ? patch.startDate : startDate;
     const nextStartTime =
       patch.startTime !== undefined ? patch.startTime : nextStartDate ? startTime : '';
@@ -758,7 +759,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     });
     if (scheduleErr) {
       setModalNotice(scheduleErr);
-      return;
+      return false;
     }
     setModalNotice(prev =>
       prev && (prev.includes('开始') || prev.includes('截止')) ? null : prev
@@ -786,8 +787,32 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
           ? { dueDate: nextDueDate, ...(nextDueDate ? {} : { dueTime: '' }) }
           : {}),
         ...(patch.dueTime !== undefined ? { dueTime: nextDueTime } : {})
-      });
+      })
+        .then(saved => {
+          if (saved && successNotice) setModalNotice(successNotice);
+        });
     }
+    return true;
+  };
+
+  const startTaskNow = () => {
+    const now = new Date();
+    const nowDate = localIsoDate(0, now);
+    const nowTime = localHmTime(now);
+    const dueDateHasPassed = Boolean(dueDate && dueDate < nowDate);
+    const dueTimeHasPassed = Boolean(dueDate === nowDate && dueTime && dueTime < nowTime);
+    const scheduleWasAdjusted = dueDateHasPassed || dueTimeHasPassed;
+    const patch = {
+      startDate: nowDate,
+      startTime: nowTime,
+      ...(dueDateHasPassed ? { dueDate: nowDate, dueTime: nowTime } : {}),
+      ...(dueTimeHasPassed ? { dueTime: nowTime } : {})
+    };
+
+    commitScheduleField(
+      patch,
+      scheduleWasAdjusted ? '已将开始时间设为此刻，并把已过期的截止时间调整到此刻。' : undefined
+    );
   };
 
   const commitStartDate = (rawNext: string) => {
@@ -1363,15 +1388,9 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={() =>
-                    commitScheduleField({
-                      startDate: localIsoDate(0),
-                      startTime: localHmTime()
-                    })
-                  }
-                  disabled={Boolean(dueDate && localIsoDate(0) > dueDate)}
-                  className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 transition-colors hover:bg-sky-50 hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
-                  title="填充当前本地日期与时间作为开始时间"
+                  onClick={startTaskNow}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 transition-colors hover:bg-sky-50 hover:text-sky-700"
+                  title="将开始时间设为此刻；若截止时间已过，也会调整到此刻"
                 >
                   此刻开始
                 </button>

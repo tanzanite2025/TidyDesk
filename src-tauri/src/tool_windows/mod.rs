@@ -9,7 +9,7 @@ pub use settings::{
 };
 pub use snip::{close_snip_window, open_snip_window};
 pub use todo::{
-    close_todo_window, hide_todo_window_for_snip, open_todo_window, show_todo_window_after_snip,
+    close_todo_window, open_todo_window, show_todo_window_after_snip,
     todos_consume_pending_focus_card, TodoFocusCardState,
 };
 

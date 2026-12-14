@@ -11,9 +11,8 @@ pub use bounds::{
     SETTINGS_MIN_LOGICAL_WIDTH, TODO_MIN_LOGICAL_HEIGHT, TODO_MIN_LOGICAL_WIDTH,
 };
 pub use lifecycle::{
-    close_active_module, ensure_handle_window, flush_dwm_compositor, hide_shell_windows_for_snip,
-    recover_shell_windows, set_handle_always_on_top, set_window_dwm_transitions_disabled,
-    webview_url_for_mode,
+    close_active_module, ensure_handle_window, hide_shell_windows_for_snip, recover_shell_windows,
+    set_handle_always_on_top, set_window_dwm_transitions_disabled, webview_url_for_mode,
 };
 pub use state::{
     shell_snapshot, update_active_module, update_shell_state, with_window_build_lock, ShellState,

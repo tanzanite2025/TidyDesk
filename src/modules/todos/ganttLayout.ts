@@ -206,6 +206,7 @@ export function partitionGanttItems(
   const scheduled: GanttClassifiedItem[] = [];
   const unscheduled: GanttClassifiedItem[] = [];
   for (const card of cards) {
+    if (card.archived || (card.deletedAt !== null && card.deletedAt !== undefined)) continue;
     const item = classifyCardGanttItem(card, todayIso);
     if (item.kind === 'unscheduled') {
       unscheduled.push(item);

@@ -95,7 +95,14 @@ describe('ganttLayout pure engine', () => {
     expect(unscheduled.kind).toBe('unscheduled');
 
     const { scheduled, unscheduled: unschedList } = partitionGanttItems(
-      [rangeCard.card, startOnly.card, dueOnlyOverdue.card, unscheduled.card],
+      [
+        rangeCard.card,
+        startOnly.card,
+        dueOnlyOverdue.card,
+        unscheduled.card,
+        makeCard({ id: 'deleted', deletedAt: '' }),
+        makeCard({ id: 'archived', archived: true })
+      ],
       today
     );
     expect(scheduled.map(i => i.card.id)).toEqual(['range', 'start-only', 'due-only']);
@@ -103,7 +110,14 @@ describe('ganttLayout pure engine', () => {
 
     expect(
       summarizeBoardScheduleStats(
-        [rangeCard.card, startOnly.card, dueOnlyOverdue.card, unscheduled.card],
+        [
+          rangeCard.card,
+          startOnly.card,
+          dueOnlyOverdue.card,
+          unscheduled.card,
+          makeCard({ id: 'deleted', deletedAt: '' }),
+          makeCard({ id: 'archived', archived: true })
+        ],
         today
       )
     ).toEqual({

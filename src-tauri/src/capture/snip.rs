@@ -270,8 +270,7 @@ pub fn open_snip_window_for_todo_card(
     let mut session_guard =
         SnipSessionStartGuard::reserve_snip_session_or_return_guard(app, target.clone())?;
     session_guard.mark_windows_for_recovery_on_start_failure();
-    crate::tool_windows::hide_todo_window_for_snip(app)?;
-    std::thread::sleep(Duration::from_millis(50));
+    // Keep the TODO window visible so its card can appear in the frozen screenshot.
     open_snip_window_with_reserved_session(app, target, session_guard)
 }
 
