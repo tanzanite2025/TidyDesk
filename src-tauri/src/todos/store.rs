@@ -808,6 +808,8 @@ fn build_card_projection_base(card: &Value, content: &str) -> (Value, Vec<Value>
         "columnId": card["columnId"],
         "title": card["title"],
         "priority": normalize_stored_priority(card["priority"].as_str()),
+        "startDate": card.get("startDate").cloned().unwrap_or(Value::Null),
+        "startTime": card.get("startTime").cloned().unwrap_or(Value::Null),
         "dueDate": card.get("dueDate").cloned().unwrap_or(Value::Null),
         "dueTime": card.get("dueTime").cloned().unwrap_or(Value::Null),
         "recurrence": normalize_stored_recurrence(card["recurrence"].as_str()),
@@ -1353,6 +1355,10 @@ mod tests {
             "columnId": "todo",
             "title": "巡检",
             "priority": "high",
+            "startDate": "2026-12-15",
+            "startTime": "09:30",
+            "dueDate": "2026-12-20",
+            "dueTime": "17:00",
             "tags": [],
             "archived": false,
             "subtasks": [
@@ -1378,6 +1384,10 @@ mod tests {
         assert!(summary.get("attachments").is_none());
         assert_eq!(summary["summaryText"], json!("标题"));
         assert_eq!(summary["priority"], json!("high"));
+        assert_eq!(summary["startDate"], json!("2026-12-15"));
+        assert_eq!(summary["startTime"], json!("09:30"));
+        assert_eq!(summary["dueDate"], json!("2026-12-20"));
+        assert_eq!(summary["dueTime"], json!("17:00"));
         assert_eq!(summary["commentCount"], json!(4));
         assert_eq!(summary["unreadCommentCount"], json!(2));
         assert_eq!(summary["unreadMentionCount"], json!(1));
@@ -1393,6 +1403,10 @@ mod tests {
 
         let detail = enrich_card_detail_view(&card, "完整正文".to_string(), &metrics);
         assert_eq!(detail["content"], json!("完整正文"));
+        assert_eq!(detail["startDate"], json!("2026-12-15"));
+        assert_eq!(detail["startTime"], json!("09:30"));
+        assert_eq!(detail["dueDate"], json!("2026-12-20"));
+        assert_eq!(detail["dueTime"], json!("17:00"));
         assert_eq!(detail["commentCount"], json!(4));
         assert_eq!(detail["unreadCommentCount"], json!(2));
         assert_eq!(detail["unreadMentionCount"], json!(1));
