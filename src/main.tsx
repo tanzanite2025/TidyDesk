@@ -16,7 +16,10 @@ async function resolveAppComponent(): Promise<ComponentType> {
 }
 
 void resolveAppComponent()
-  .then(AppComponent => {
+  .then(async AppComponent => {
+    if (mode !== 'bootstrap') {
+      await document.fonts.load('400 16px "MapleUICJK"');
+    }
     root.render(
       <React.StrictMode>
         <AppComponent />

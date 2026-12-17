@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'MapleUICJK';
+  src: url('./assets/fonts/maple-ui/MapleUI-CJK.f8ce6d72e8cb.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+
 @layer base {
   :root {
     color-scheme: light;
@@ -44,6 +52,7 @@
   }
   body {
     @apply text-foreground;
+    font-family: 'MapleUICJK';
     font-feature-settings: "rlig" 1, "calt" 1;
     background: transparent;
   }
@@ -72,6 +81,15 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.75);
+}
+
+.todo-gantt-scroll-container::-webkit-scrollbar {
+  width: 8px;
+  height: 10px;
+}
+
+.todo-gantt-scroll-container::-webkit-scrollbar-track {
+  background: rgba(241, 245, 249, 0.8);
 }
 
 /* Industrial Grid overlay background */

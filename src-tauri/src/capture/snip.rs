@@ -96,17 +96,12 @@ pub struct SnipCaptureState {
 
 struct SnipSessionStartGuard {
     app: AppHandle,
-    target: SnipTarget,
-    recover_windows_on_drop: bool,
     close_snip_window_on_drop: bool,
     committed: bool,
 }
 
 impl SnipSessionStartGuard {
-    fn reserve_snip_session_or_return_guard(
-        app: &AppHandle,
-        target: SnipTarget,
-    ) -> Result<Self, String> {
+    fn reserve_snip_session_or_return_guard(app: &AppHandle) -> Result<Self, String> {
         let state = app.state::<SnipCaptureState>();
         if state.capture_in_flight.load(Ordering::Acquire) {
             return Err("截屏选区或导出正在进行中，请先完成或按 Esc 取消".to_string());
@@ -124,15 +119,9 @@ impl SnipSessionStartGuard {
 
         Ok(Self {
             app: app.clone(),
-            target,
-            recover_windows_on_drop: false,
             close_snip_window_on_drop: false,
             committed: false,
         })
-    }
-
-    fn mark_windows_for_recovery_on_start_failure(&mut self) {
-        self.recover_windows_on_drop = true;
     }
 
     fn mark_snip_window_for_close_on_start_failure(&mut self) {
@@ -163,17 +152,6 @@ impl Drop for SnipSessionStartGuard {
         let _ = take_snip_target(&self.app);
         if let Err(err) = clear_frozen_background(&self.app) {
             eprintln!("[TIDYDESK] Failed to clear snip background after startup failure: {err}");
-        }
-
-        if self.recover_windows_on_drop {
-            let recovery = if matches!(self.target, SnipTarget::TodoCard { .. }) {
-                crate::tool_windows::show_todo_window_after_snip(&self.app)
-            } else {
-                crate::shell::recover_shell_windows(&self.app)
-            };
-            if let Err(err) = recovery {
-                eprintln!("[TIDYDESK] Failed to recover windows after snip startup failure: {err}");
-            }
         }
     }
 }
@@ -267,16 +245,13 @@ pub fn open_snip_window_for_todo_card(
         card_id,
         subtask_id,
     };
-    let mut session_guard =
-        SnipSessionStartGuard::reserve_snip_session_or_return_guard(app, target.clone())?;
-    session_guard.mark_windows_for_recovery_on_start_failure();
+    let session_guard = SnipSessionStartGuard::reserve_snip_session_or_return_guard(app)?;
     // Keep the TODO window visible so its card can appear in the frozen screenshot.
     open_snip_window_with_reserved_session(app, target, session_guard)
 }
 
 fn open_snip_window_with_target(app: &AppHandle, target: SnipTarget) -> Result<(), String> {
-    let session_guard =
-        SnipSessionStartGuard::reserve_snip_session_or_return_guard(app, target.clone())?;
+    let session_guard = SnipSessionStartGuard::reserve_snip_session_or_return_guard(app)?;
     open_snip_window_with_reserved_session(app, target, session_guard)
 }
 
@@ -461,7 +436,7 @@ pub async fn snip_complete_selection(
             }
         }
     }
-    if let Err(cleanup_err) = cleanup_after_snip_selection(&app, is_todo_target) {
+    if let Err(cleanup_err) = cleanup_after_snip_selection(&app) {
         if result.is_ok() {
             return Err(cleanup_err);
         }
@@ -478,14 +453,6 @@ pub async fn snip_complete_selection(
     }))
 }
 
-fn restore_window_after_snip_abort(app: &AppHandle, target: &SnipTarget) -> Result<(), String> {
-    if matches!(target, SnipTarget::TodoCard { .. }) {
-        crate::tool_windows::show_todo_window_after_snip(app)
-    } else {
-        crate::shell::recover_shell_windows(app)
-    }
-}
-
 #[tauri::command]
 pub async fn snip_cancel(app: AppHandle) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -496,11 +463,10 @@ pub async fn snip_cancel(app: AppHandle) -> Result<Value, String> {
         if !was_active {
             return Ok(json!({ "success": true }));
         }
-        let target = take_snip_target(&app);
+        let _ = take_snip_target(&app);
         crate::tool_windows::close_snip_window(&app)?;
         clear_frozen_background(&app)?;
         finish_snip_capture(&app);
-        restore_window_after_snip_abort(&app, &target)?;
         Ok(json!({ "success": true }))
     })
     .await
@@ -516,13 +482,9 @@ pub fn handle_snip_window_aborted(app: &AppHandle) {
     if !was_active {
         return;
     }
-    let target = take_snip_target(app);
+    let _ = take_snip_target(app);
     let _ = clear_frozen_background(app);
     finish_snip_capture(app);
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let _ = restore_window_after_snip_abort(&app_handle, &target);
-    });
 }
 
 pub fn paste_pending_sticker(app: &AppHandle) -> Result<Option<String>, String> {
@@ -892,20 +854,12 @@ fn clear_frozen_background(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn cleanup_after_snip_selection(app: &AppHandle, is_todo_target: bool) -> Result<(), String> {
+fn cleanup_after_snip_selection(app: &AppHandle) -> Result<(), String> {
     let mut errors = Vec::new();
     if let Err(err) = crate::tool_windows::close_snip_window(app) {
         errors.push(err);
     }
     if let Err(err) = clear_frozen_background(app) {
-        errors.push(err);
-    }
-    let recover_result = if is_todo_target {
-        crate::tool_windows::show_todo_window_after_snip(app)
-    } else {
-        crate::shell::recover_shell_windows(app)
-    };
-    if let Err(err) = recover_result {
         errors.push(err);
     }
     if errors.is_empty() {

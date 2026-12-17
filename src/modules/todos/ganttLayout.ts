@@ -21,7 +21,7 @@ export interface GanttScaleConfig {
 
 export const GANTT_SCALE_CONFIG: Record<TodoGanttScale, GanttScaleConfig> = {
   day: {
-    dayWidthPx: 44,
+    dayWidthPx: 80,
     paddingBeforeDays: 7,
     paddingAfterDays: 14,
     minSpanDays: 24

@@ -180,7 +180,7 @@ export const TodoGanttView = React.forwardRef<TodoGanttViewHandle, TodoGanttView
       <div className="mx-auto flex h-full min-h-0 w-full max-w-[1680px] flex-col gap-3">
         <div
           ref={scrollContainerRef}
-          className="relative min-h-0 flex-1 overflow-auto rounded-xl border border-slate-200/90 bg-white shadow-sm"
+          className="todo-gantt-scroll-container relative min-h-0 flex-1 overflow-x-auto overflow-y-auto rounded-xl border border-slate-200/90 bg-white shadow-sm"
         >
           <div style={{ width: `${totalBoardWidthPx}px`, minWidth: '100%' }}>
             {/* Sticky Dual-Tier Header */}

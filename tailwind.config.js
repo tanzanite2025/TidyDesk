@@ -48,8 +48,8 @@ export default {
         sm: "calc(var(--radius) - 4px)",
       },
       fontFamily: {
-        sans: ["Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "system-ui", "sans-serif"],
-        mono: ["Cascadia Code", "JetBrains Mono", "Consolas", "monospace"],
+        sans: ["MapleUICJK"],
+        mono: ["MapleUICJK"],
       },
     },
   },

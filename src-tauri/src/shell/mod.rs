@@ -12,7 +12,7 @@ pub use bounds::{
 };
 pub use lifecycle::{
     close_active_module, ensure_handle_window, recover_shell_windows, set_handle_always_on_top,
-    set_window_dwm_transitions_disabled, webview_url_for_mode,
+    webview_url_for_mode,
 };
 pub use state::{
     shell_snapshot, update_active_module, update_shell_state, with_window_build_lock, ShellState,

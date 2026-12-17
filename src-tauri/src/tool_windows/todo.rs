@@ -4,9 +4,9 @@ use super::{
     sync_floating_module_closed,
 };
 use crate::shell::{
-    ensure_window_in_available_monitors, set_window_dwm_transitions_disabled, shell_snapshot,
-    todo_window_bounds, update_active_module, webview_url_for_mode, with_window_build_lock,
-    ShellState, TODO_MIN_LOGICAL_HEIGHT, TODO_MIN_LOGICAL_WIDTH,
+    ensure_window_in_available_monitors, shell_snapshot, todo_window_bounds, update_active_module,
+    webview_url_for_mode, with_window_build_lock, ShellState, TODO_MIN_LOGICAL_HEIGHT,
+    TODO_MIN_LOGICAL_WIDTH,
 };
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -109,23 +109,6 @@ fn close_todo_window_internal(app: &AppHandle) -> Result<(), String> {
         window.hide().map_err(|err| err.to_string())?;
     }
     sync_todo_window_closed(app)
-}
-
-pub fn show_todo_window_after_snip(app: &AppHandle) -> Result<(), String> {
-    let shell = app.state::<ShellState>();
-    ensure_todo_window(app)?;
-    ensure_window_in_available_monitors(
-        app,
-        TODO_WINDOW_LABEL,
-        TODO_MIN_LOGICAL_WIDTH,
-        TODO_MIN_LOGICAL_HEIGHT,
-        todo_window_bounds(app)?,
-    )?;
-    if let Some(window) = app.get_webview_window(TODO_WINDOW_LABEL) {
-        bring_todo_window_to_front(&window)?;
-        let _ = set_window_dwm_transitions_disabled(&window, false);
-    }
-    update_active_module(app, &shell, Some(TODO_MODULE_ID.to_string()))
 }
 
 #[tauri::command]
