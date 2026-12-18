@@ -47,6 +47,7 @@ function resolveCardMediaPreview(card: TodoCard): {
 interface TodoCardTileProps {
   card: TodoCard;
   isSelected: boolean;
+  isDragging?: boolean;
   draggableEnabled?: boolean;
   dropIndicator?: DropPlacement | null;
   quickAdvanceAlwaysVisible?: boolean;
@@ -68,6 +69,7 @@ interface TodoCardTileProps {
 export const TodoCardTile: React.FC<TodoCardTileProps> = ({
   card,
   isSelected,
+  isDragging = false,
   draggableEnabled = true,
   dropIndicator = null,
   quickAdvanceAlwaysVisible = false,
@@ -128,6 +130,7 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
         role="button"
         tabIndex={0}
         draggable={draggableEnabled}
+        aria-grabbed={isDragging}
         onDragStart={onDragStart}
         onDragOver={onDragOverCard}
         onDrop={onDropOnCard}
@@ -139,8 +142,15 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
             onSelect();
           }
         }}
-        className={`group relative w-full cursor-pointer overflow-hidden rounded-xl border text-left outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400 ${
-          isSelected ? priorityMeta.selectedTileClass : priorityMeta.tileClass
+        title={draggableEnabled ? '按住卡片可拖动到其他状态列，也可在当前列中排序' : undefined}
+        className={`group relative w-full overflow-hidden rounded-xl border text-left outline-none transition-all focus-visible:ring-2 focus-visible:ring-sky-400 ${
+          draggableEnabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        } ${
+          isDragging
+            ? 'scale-[0.98] opacity-45 shadow-lg'
+            : isSelected
+              ? priorityMeta.selectedTileClass
+              : priorityMeta.tileClass
         }`}
       >
         {priorityMeta.stripeClass && (

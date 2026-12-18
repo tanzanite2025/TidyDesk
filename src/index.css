@@ -53,6 +53,7 @@
   body {
     @apply text-foreground;
     font-family: 'MapleUICJK';
+    font-size: calc(1rem + 1px);
     font-feature-settings: "rlig" 1, "calt" 1;
     background: transparent;
   }

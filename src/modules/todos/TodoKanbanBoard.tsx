@@ -27,20 +27,23 @@ function columnAccent(columnId: string) {
     return {
       border: 'border-amber-200/80',
       dot: 'bg-amber-500',
-      count: 'bg-amber-50 text-amber-700'
+      count: 'bg-amber-50 text-amber-700',
+      drop: 'bg-amber-50/70 ring-amber-300/80'
     };
   }
   if (columnId === 'done') {
     return {
       border: 'border-emerald-200/80',
       dot: 'bg-emerald-500',
-      count: 'bg-emerald-50 text-emerald-700'
+      count: 'bg-emerald-50 text-emerald-700',
+      drop: 'bg-emerald-50/70 ring-emerald-300/80'
     };
   }
   return {
     border: 'border-sky-200/80',
     dot: 'bg-sky-500',
-    count: 'bg-sky-50 text-sky-700'
+    count: 'bg-sky-50 text-sky-700',
+    drop: 'bg-sky-50/70 ring-sky-300/80'
   };
 }
 
@@ -152,7 +155,7 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
             }}
             onDrop={event => commitReorderOrMove(event, column, null, 'after')}
             className={`flex min-w-0 flex-col rounded-xl border transition-colors ${accent.border} ${
-              isColumnTailDrop ? 'bg-sky-50/40 ring-2 ring-sky-300/70' : 'bg-white/80'
+              isColumnTailDrop ? `ring-2 ${accent.drop}` : 'bg-white/80'
             } shadow-sm`}
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
@@ -205,6 +208,7 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
                       key={card.id}
                       card={card}
                       isSelected={card.id === selectedCardId}
+                      isDragging={card.id === draggingCardId}
                       dropIndicator={cardDropIndicator}
                       onSelect={() => onSelectCard(card.id)}
                       onDragStart={event => {
