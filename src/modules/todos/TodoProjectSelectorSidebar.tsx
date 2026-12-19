@@ -4,10 +4,7 @@ import type {
   TodoProjectGroup,
   TodoProjectSelection
 } from './todoProjectGroupStorage';
-import {
-  TODO_ALL_PROJECTS_SELECTION,
-  TODO_UNGROUPED_PROJECT_SELECTION
-} from './todoProjectGroupStorage';
+import { TODO_UNGROUPED_PROJECT_SELECTION } from './todoProjectGroupStorage';
 
 interface TodoProjectSelectorSidebarProps {
   projects: TodoProjectGroup[];
@@ -36,16 +33,13 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
   };
 
   const projectRows = [
-    {
-      id: TODO_ALL_PROJECTS_SELECTION,
-      name: '全部项目',
-      count: projectCardCounts[TODO_ALL_PROJECTS_SELECTION] || 0
-    },
-    {
-      id: TODO_UNGROUPED_PROJECT_SELECTION,
-      name: '未分组',
-      count: projectCardCounts[TODO_UNGROUPED_PROJECT_SELECTION] || 0
-    },
+    ...(projectCardCounts[TODO_UNGROUPED_PROJECT_SELECTION] > 0
+      ? [{
+          id: TODO_UNGROUPED_PROJECT_SELECTION,
+          name: '未归属任务',
+          count: projectCardCounts[TODO_UNGROUPED_PROJECT_SELECTION]
+        }]
+      : []),
     ...projects.map(project => ({
       id: project.id,
       name: project.name,
@@ -102,6 +96,11 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
       )}
 
       <div className="space-y-1 overflow-y-auto">
+        {projectRows.length === 0 && (
+          <div className="rounded-lg border border-dashed border-slate-200 px-2.5 py-3 text-center text-[10px] text-slate-400">
+            暂无项目，点击右上角新建
+          </div>
+        )}
         {projectRows.map(project => {
           const isActive = selectedProjectSelection === project.id;
           return (
@@ -130,7 +129,7 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
       </div>
 
       <div className="mt-auto rounded-lg bg-slate-50 px-2.5 py-2 text-[10px] leading-4 text-slate-400">
-        新建任务会归入当前项目，已完成的分支仍留在项目看板中。
+        选择项目后，右侧按待处理、进行中和已完成显示该项目的任务。
       </div>
     </aside>
   );

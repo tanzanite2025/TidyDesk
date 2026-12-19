@@ -1,11 +1,11 @@
 {
-  "version": "0.0.28",
+  "version": "0.0.29",
   "notes": "",
-  "pub_date": "2026-12-19T14:33:47.142Z",
+  "pub_date": "2026-12-19T23:07:52.467Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdWtRVzhCN1JidXdHc3MxT25TMkM2Um5SaDR6MmNOOEZhVmtQSWNYRUZobXBiNFFKRmsyY2pQYnJ2OHZnaWg2VDBRZ2hKbHBabDluNFYzdlVPR1M0K1h4RktKTHN2b3dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjkwODI1CWZpbGU6VGlkeURlc2tfMC4wLjI4X3g2NC1zZXR1cC5leGUKN0Y5VXJXZE05QUgvdXJxWEtrc2ViUG82ZXF5L0w3K2hMdm42NElybU9zRTUvTnR3OFFuNVBqSWxBVkNxNWI3M0RrQUdxQTBDS2JzaWt4NXlKT0x4RGc9PQo=",
-      "url": "https://github.com/tanzanite2025/TidyDesk/releases/download/v0.0.28/TidyDesk_0.0.28_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdWtRVzhCN1JidTgxNFkwQWJtZERBTEZ0RHhHdHd3M1dZNlF3eDZ1S0lkbm5wcjVaR3RqRE0yZGM1R0w2eU92OHd5amhxNHJFbFNrN2hjbElYaW85YUYvZDRYRWwvTkF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzIxNjcwCWZpbGU6VGlkeURlc2tfMC4wLjI5X3g2NC1zZXR1cC5leGUKaCtYb1JsSTdjbFlWbEdVdkQrbStEdE8wV0hqRHYxK21RdVhMU1lMaDNoclgvYlBiQ0xhK1RZSUl2cUlQWktuZDJTYmhXbmZxL3VFbFVOeG5rMUFOQmc9PQo=",
+      "url": "https://github.com/tanzanite2025/TidyDesk/releases/download/v0.0.29/TidyDesk_0.0.29_x64-setup.exe"
     }
   }
 }

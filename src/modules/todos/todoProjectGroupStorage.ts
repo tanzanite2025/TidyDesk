@@ -1,6 +1,5 @@
 import type { TodoCard } from '../../types/todo';
 
-export const TODO_ALL_PROJECTS_SELECTION = '__all_projects__';
 export const TODO_UNGROUPED_PROJECT_SELECTION = '__ungrouped_projects__';
 
 export interface TodoProjectGroup {
@@ -9,10 +8,7 @@ export interface TodoProjectGroup {
   createdAt: string;
 }
 
-export type TodoProjectSelection =
-  | typeof TODO_ALL_PROJECTS_SELECTION
-  | typeof TODO_UNGROUPED_PROJECT_SELECTION
-  | string;
+export type TodoProjectSelection = string;
 
 const TODO_PROJECT_GROUP_STORAGE_KEY_PREFIX = 'tidydesk_todo_project_groups_v1:';
 
@@ -80,7 +76,6 @@ export function cardBelongsToTodoProject(
   card: TodoCard,
   projectSelection: TodoProjectSelection
 ): boolean {
-  if (projectSelection === TODO_ALL_PROJECTS_SELECTION) return true;
   if (projectSelection === TODO_UNGROUPED_PROJECT_SELECTION) {
     return !card.projectId || card.projectId.trim().length === 0;
   }

@@ -35,7 +35,6 @@ import {
   mergeTodoProjectGroupsWithCardProjects,
   normalizeTodoProjectGroupName,
   saveTodoProjectGroups,
-  TODO_ALL_PROJECTS_SELECTION,
   TODO_UNGROUPED_PROJECT_SELECTION,
   type TodoProjectGroup,
   type TodoProjectSelection
@@ -47,7 +46,6 @@ const TodoPanelInner: React.FC = () => {
     cards,
     archivedCards,
     cardsByColumn,
-    counts,
     unreadSummary,
     latestCommentNotification,
     isLoading,
@@ -56,7 +54,6 @@ const TodoPanelInner: React.FC = () => {
     createCard,
     deleteCard,
     setCardArchived,
-    archiveDoneCards,
     listArchivedCards,
     moveCard,
     updateCard,
@@ -78,8 +75,7 @@ const TodoPanelInner: React.FC = () => {
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [todoProjectGroups, setTodoProjectGroups] = useState<TodoProjectGroup[]>([]);
-  const [selectedProjectSelection, setSelectedProjectSelection] =
-    useState<TodoProjectSelection>(TODO_ALL_PROJECTS_SELECTION);
+  const [selectedProjectSelection, setSelectedProjectSelection] = useState<TodoProjectSelection>('');
   const [showArchiveDrawer, setShowArchiveDrawer] = useState(false);
   const [isArchivingDone, setIsArchivingDone] = useState(false);
   const [viewPreference, setViewPreference] = useState<TodoBoardViewPreference>(() => ({
@@ -98,14 +94,19 @@ const TodoPanelInner: React.FC = () => {
   }, [preferenceScope]);
 
   useEffect(() => {
-    setTodoProjectGroups(loadTodoProjectGroups(projectGroupScope));
+    const savedProjects = loadTodoProjectGroups(projectGroupScope);
+    setTodoProjectGroups(savedProjects);
     try {
+      const savedSelection = localStorage.getItem(
+        `tidydesk_todo_project_selection_v1:${projectGroupScope}`
+      );
       setSelectedProjectSelection(
-        localStorage.getItem(`tidydesk_todo_project_selection_v1:${projectGroupScope}`) ||
-          TODO_ALL_PROJECTS_SELECTION
+        savedSelection && savedSelection !== '__all_projects__'
+          ? savedSelection
+          : savedProjects[0]?.id || ''
       );
     } catch {
-      setSelectedProjectSelection(TODO_ALL_PROJECTS_SELECTION);
+      setSelectedProjectSelection(savedProjects[0]?.id || '');
     }
   }, [projectGroupScope]);
 
@@ -117,13 +118,14 @@ const TodoPanelInner: React.FC = () => {
   const selectedProject = visibleTodoProjectGroups.find(
     project => project.id === selectedProjectSelection
   );
+  const boardTitle = board?.title || '待办';
+  const selectedBoardTitle = selectedProject
+    ? `${boardTitle} · ${selectedProject.name}`
+    : `${boardTitle} · 未归属任务`;
 
   const projectCardCounts = useMemo(() => {
     const activeCards = cards.filter(card => !card.archived && !card.deletedAt);
-    const counts: Record<string, number> = {
-      [TODO_ALL_PROJECTS_SELECTION]: activeCards.length,
-      [TODO_UNGROUPED_PROJECT_SELECTION]: 0
-    };
+    const counts: Record<string, number> = { [TODO_UNGROUPED_PROJECT_SELECTION]: 0 };
     for (const card of activeCards) {
       if (card.projectId) {
         counts[card.projectId] = (counts[card.projectId] || 0) + 1;
@@ -145,6 +147,26 @@ const TodoPanelInner: React.FC = () => {
       // Keep the selection active for the current window when local storage is unavailable.
     }
   };
+
+  useEffect(() => {
+    if (isLoading || !board) return;
+
+    const selectionIsAvailable =
+      selectedProjectSelection === TODO_UNGROUPED_PROJECT_SELECTION ||
+      visibleTodoProjectGroups.some(project => project.id === selectedProjectSelection);
+    if (selectionIsAvailable) return;
+
+    const initialSelection = visibleTodoProjectGroups[0]?.id || TODO_UNGROUPED_PROJECT_SELECTION;
+    setSelectedProjectSelection(initialSelection);
+    try {
+      localStorage.setItem(
+        `tidydesk_todo_project_selection_v1:${projectGroupScope}`,
+        initialSelection
+      );
+    } catch {
+      // Keep the first project selected in the current window when local storage is unavailable.
+    }
+  }, [board, isLoading, projectGroupScope, selectedProjectSelection, visibleTodoProjectGroups]);
 
   const createTodoProjectGroup = (rawProjectName: string) => {
     const projectName = normalizeTodoProjectGroupName(rawProjectName);
@@ -342,9 +364,7 @@ const TodoPanelInner: React.FC = () => {
     const projectDoneCards = (cardsByColumn.done || []).filter(card =>
       cardBelongsToTodoProject(card, selectedProjectSelection)
     );
-    const projectLabel =
-      selectedProject?.name ||
-      (selectedProjectSelection === TODO_ALL_PROJECTS_SELECTION ? '全部项目' : '未分组');
+    const projectLabel = selectedProject?.name || '未归属任务';
     if (
       !confirm(
         `确认将「${projectLabel}」的「已完成」列中的 ${rawColumnCount} 项任务全部归档？\n归档后可在顶部归档图标随时查看或恢复。`
@@ -354,12 +374,6 @@ const TodoPanelInner: React.FC = () => {
     }
     setIsArchivingDone(true);
     void (async () => {
-      if (selectedProjectSelection === TODO_ALL_PROJECTS_SELECTION) {
-        const archivedCount = await archiveDoneCards();
-        if (archivedCount > 0) setBoardNotice(`已归档 ${archivedCount} 项已完成待办。`);
-        return;
-      }
-
       let archivedCount = 0;
       for (const card of projectDoneCards) {
         const saved = await updateCard({ id: card.id, archived: true });
@@ -394,11 +408,9 @@ const TodoPanelInner: React.FC = () => {
       >
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0">
-            <div className="truncate text-[14px] font-black tracking-tight text-slate-900">{board?.title || '待办'}</div>
+            <div className="truncate text-[14px] font-black tracking-tight text-slate-900">{selectedBoardTitle}</div>
             <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-              {selectedProjectSelection === TODO_ALL_PROJECTS_SELECTION
-                ? `${counts.open} open / ${counts.done} done`
-                : `${selectedProjectCounts.open} open / ${selectedProjectCounts.done} done`}
+              {selectedProjectCounts.open} open / {selectedProjectCounts.done} done
             </div>
           </div>
           <TodoWorkspaceSwitchPill />
@@ -581,7 +593,7 @@ const TodoPanelInner: React.FC = () => {
                 selectedCardId={selectedCardId}
                 isFiltered={
                   hasActiveTodoFilter(filterCriteria) ||
-                  selectedProjectSelection !== TODO_ALL_PROJECTS_SELECTION
+                  Boolean(selectedProjectSelection)
                 }
                 isArchivingDone={isArchivingDone}
                 onSelectCard={cardId => {
