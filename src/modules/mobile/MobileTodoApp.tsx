@@ -707,13 +707,12 @@ const MobileBoardContent: React.FC<{
                 key={card.id}
                 card={card}
                 isSelected={card.id === selectedCardId}
-                draggableEnabled={false}
+                pointerDragEnabled={false}
                 quickAdvanceAlwaysVisible
                 onSelect={() => {
                   setCreateModalColumnId(null);
                   setSelectedCardId(card.id);
                 }}
-                onDragStart={event => event.preventDefault()}
                 onMoveTop={
                   topStep.shouldMove && columnCards[1]?.id !== card.id
                     ? () => {

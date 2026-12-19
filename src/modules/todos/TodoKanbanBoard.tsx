@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Archive, Plus } from 'lucide-react';
 import type { TodoCard, TodoColumn } from '../../types/todo';
 import {
@@ -20,6 +20,48 @@ interface TodoKanbanBoardProps {
   onCreateCardInColumn: (columnId: string) => void;
   onMoveCard: (input: { id: string; columnId: string; beforeId?: string }) => void;
   onArchiveDoneColumn: (rawColumnCount: number) => void;
+}
+
+interface KanbanDropTarget {
+  columnId: string;
+  cardId: string | null;
+  placement: DropPlacement;
+}
+
+interface KanbanPointerGesture {
+  cardId: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  hasMovedBeyondThreshold: boolean;
+}
+
+function resolveKanbanDropTargetAtPointer(
+  clientX: number,
+  clientY: number,
+  draggedCardId: string
+): KanbanDropTarget | null {
+  const elementUnderPointer = document.elementFromPoint(clientX, clientY);
+  const columnElement = elementUnderPointer?.closest<HTMLElement>('[data-kanban-column-id]');
+  if (!columnElement?.closest('[data-todo-kanban-board]')) return null;
+
+  const columnId = columnElement.dataset.kanbanColumnId;
+  if (!columnId) return null;
+
+  const cardElement = elementUnderPointer?.closest<HTMLElement>('[data-kanban-card-id]');
+  const cardId = cardElement?.dataset.kanbanCardId || null;
+  if (cardId === draggedCardId) return null;
+
+  if (!cardElement) {
+    return { columnId, cardId: null, placement: 'after' };
+  }
+
+  const cardBounds = cardElement.getBoundingClientRect();
+  return {
+    columnId,
+    cardId,
+    placement: clientY < cardBounds.top + cardBounds.height / 2 ? 'before' : 'after'
+  };
 }
 
 function columnAccent(columnId: string) {
@@ -63,65 +105,129 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
   onMoveCard,
   onArchiveDoneColumn
 }) => {
-  const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{
-    columnId: string;
-    cardId: string | null;
-    placement: DropPlacement;
-  } | null>(null);
+  const [pointerGesture, setPointerGesture] = useState<KanbanPointerGesture | null>(null);
+  const [dropTarget, setDropTarget] = useState<KanbanDropTarget | null>(null);
+  const pointerGestureRef = useRef<KanbanPointerGesture | null>(null);
+  const suppressNextCardClickRef = useRef(false);
+  const latestBoardStateRef = useRef({ cards, cardsByColumn, onMoveCard });
+  pointerGestureRef.current = pointerGesture;
+  latestBoardStateRef.current = { cards, cardsByColumn, onMoveCard };
 
   const clearDragState = () => {
-    setDraggingCardId(null);
+    pointerGestureRef.current = null;
+    setPointerGesture(null);
     setDropTarget(null);
   };
 
-  const commitReorderOrMove = (
-    event: React.DragEvent,
-    column: TodoColumn,
-    targetCardId: string | null = null,
-    placement: DropPlacement = 'before'
-  ) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const cardId = event.dataTransfer.getData('text/plain') || draggingCardId;
-    clearDragState();
-    if (!cardId) return;
-    const sourceCard = cards.find(card => card.id === cardId);
-    const columnCards = cardsByColumn[column.id] || [];
-    const resolution = resolveDropBeforeId({
-      columnCards,
-      draggedCardId: cardId,
-      draggedFromColumnId: sourceCard?.columnId,
-      targetColumnId: column.id,
-      targetCardId,
-      placement
-    });
-    if (!resolution.shouldMove) return;
-    onMoveCard({ id: cardId, columnId: column.id, beforeId: resolution.beforeId });
-  };
+  const isPointerGestureActive = pointerGesture !== null;
 
-  const handleCardDragOver = (
-    event: React.DragEvent<HTMLDivElement>,
-    columnId: string,
-    targetCardId: string
-  ) => {
-    if (event.dataTransfer?.types.includes('Files')) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (draggingCardId === targetCardId) {
-      if (dropTarget?.cardId === targetCardId) setDropTarget(null);
+  useEffect(() => {
+    if (!isPointerGestureActive) return undefined;
+
+    const updateDropTarget = (clientX: number, clientY: number, cardId: string) => {
+      const nextTarget = resolveKanbanDropTargetAtPointer(clientX, clientY, cardId);
+      setDropTarget(previousTarget => {
+        if (
+          previousTarget?.columnId === nextTarget?.columnId &&
+          previousTarget?.cardId === nextTarget?.cardId &&
+          previousTarget?.placement === nextTarget?.placement
+        ) {
+          return previousTarget;
+        }
+        return nextTarget;
+      });
+    };
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const currentGesture = pointerGestureRef.current;
+      if (!currentGesture || event.pointerId !== currentGesture.pointerId) return;
+
+      const distanceX = event.clientX - currentGesture.startX;
+      const distanceY = event.clientY - currentGesture.startY;
+      const hasMovedBeyondThreshold =
+        currentGesture.hasMovedBeyondThreshold || Math.hypot(distanceX, distanceY) >= 6;
+
+      if (hasMovedBeyondThreshold !== currentGesture.hasMovedBeyondThreshold) {
+        const nextGesture = { ...currentGesture, hasMovedBeyondThreshold };
+        pointerGestureRef.current = nextGesture;
+        setPointerGesture(nextGesture);
+      }
+
+      if (!hasMovedBeyondThreshold) return;
+      event.preventDefault();
+      updateDropTarget(event.clientX, event.clientY, currentGesture.cardId);
+    };
+
+    const finishPointerGesture = (event: PointerEvent, wasCancelled: boolean) => {
+      const currentGesture = pointerGestureRef.current;
+      if (!currentGesture || event.pointerId !== currentGesture.pointerId) return;
+
+      clearDragState();
+      if (wasCancelled || !currentGesture.hasMovedBeyondThreshold) return;
+
+      suppressNextCardClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextCardClickRef.current = false;
+      }, 0);
+
+      const target = resolveKanbanDropTargetAtPointer(
+        event.clientX,
+        event.clientY,
+        currentGesture.cardId
+      );
+      if (!target) return;
+
+      const latestBoardState = latestBoardStateRef.current;
+      const sourceCard = latestBoardState.cards.find(card => card.id === currentGesture.cardId);
+      const columnCards = latestBoardState.cardsByColumn[target.columnId] || [];
+      const resolution = resolveDropBeforeId({
+        columnCards,
+        draggedCardId: currentGesture.cardId,
+        draggedFromColumnId: sourceCard?.columnId,
+        targetColumnId: target.columnId,
+        targetCardId: target.cardId,
+        placement: target.placement
+      });
+      if (!resolution.shouldMove) return;
+
+      latestBoardState.onMoveCard({
+        id: currentGesture.cardId,
+        columnId: target.columnId,
+        beforeId: resolution.beforeId
+      });
+    };
+
+    const handlePointerUp = (event: PointerEvent) => finishPointerGesture(event, false);
+    const handlePointerCancel = (event: PointerEvent) => finishPointerGesture(event, true);
+    const handleWindowBlur = () => clearDragState();
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [isPointerGestureActive]);
+
+  const handleCardPointerDown = (event: React.PointerEvent<HTMLDivElement>, cardId: string) => {
+    if (event.button !== 0 || event.isPrimary === false) return;
+    if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select')) {
       return;
     }
-    const rect = event.currentTarget.getBoundingClientRect();
-    const placement: DropPlacement =
-      event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    if (
-      dropTarget?.columnId !== columnId ||
-      dropTarget?.cardId !== targetCardId ||
-      dropTarget?.placement !== placement
-    ) {
-      setDropTarget({ columnId, cardId: targetCardId, placement });
-    }
+
+    const nextGesture: KanbanPointerGesture = {
+      cardId,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      hasMovedBeyondThreshold: false
+    };
+    pointerGestureRef.current = nextGesture;
+    setPointerGesture(nextGesture);
   };
 
   const handleQuickAdvance = (cardId: string, currentColumnId: string) => {
@@ -136,7 +242,10 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
   };
 
   return (
-    <div className="mx-auto grid min-h-full w-full max-w-[1680px] grid-cols-3 gap-3.5">
+    <div
+      data-todo-kanban-board
+      className="mx-auto grid min-h-full w-full max-w-[1680px] grid-cols-3 gap-3.5"
+    >
       {columns.map(column => {
         const columnCards = filteredCardsByColumn[column.id] || [];
         const rawColumnCount = (cardsByColumn[column.id] || []).length;
@@ -146,14 +255,7 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
         return (
           <section
             key={column.id}
-            onDragOver={event => {
-              if (event.dataTransfer?.types.includes('Files')) return;
-              event.preventDefault();
-              if (!isColumnTailDrop) {
-                setDropTarget({ columnId: column.id, cardId: null, placement: 'after' });
-              }
-            }}
-            onDrop={event => commitReorderOrMove(event, column, null, 'after')}
+            data-kanban-column-id={column.id}
             className={`flex min-w-0 flex-col rounded-xl border transition-colors ${accent.border} ${
               isColumnTailDrop ? `ring-2 ${accent.drop}` : 'bg-white/80'
             } shadow-sm`}
@@ -208,26 +310,20 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
                       key={card.id}
                       card={card}
                       isSelected={card.id === selectedCardId}
-                      isDragging={card.id === draggingCardId}
-                      dropIndicator={cardDropIndicator}
-                      onSelect={() => onSelectCard(card.id)}
-                      onDragStart={event => {
-                        event.dataTransfer.setData('text/plain', card.id);
-                        event.dataTransfer.effectAllowed = 'move';
-                        setDraggingCardId(card.id);
-                      }}
-                      onDragOverCard={event => handleCardDragOver(event, column.id, card.id)}
-                      onDropOnCard={event =>
-                        commitReorderOrMove(
-                          event,
-                          column,
-                          card.id,
-                          dropTarget?.columnId === column.id && dropTarget.cardId === card.id
-                            ? dropTarget.placement
-                            : 'before'
-                        )
+                      isDragging={
+                        card.id === pointerGesture?.cardId &&
+                        pointerGesture.hasMovedBeyondThreshold
                       }
-                      onDragEnd={clearDragState}
+                      pointerDragEnabled
+                      onPointerDown={event => handleCardPointerDown(event, card.id)}
+                      dropIndicator={cardDropIndicator}
+                      onSelect={() => {
+                        if (suppressNextCardClickRef.current) {
+                          suppressNextCardClickRef.current = false;
+                          return;
+                        }
+                        onSelectCard(card.id);
+                      }}
                       onQuickAdvance={() => handleQuickAdvance(card.id, card.columnId)}
                     />
                   );
