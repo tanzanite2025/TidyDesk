@@ -12,6 +12,7 @@ interface TodoKanbanBoardProps {
   columns: TodoColumn[];
   cards: TodoCard[];
   cardsByColumn: Record<string, TodoCard[]>;
+  projectScopedCardsByColumn: Record<string, TodoCard[]>;
   filteredCardsByColumn: Record<string, TodoCard[]>;
   selectedCardId: string | null;
   isFiltered: boolean;
@@ -96,6 +97,7 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
   columns,
   cards,
   cardsByColumn,
+  projectScopedCardsByColumn,
   filteredCardsByColumn,
   selectedCardId,
   isFiltered,
@@ -248,7 +250,7 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
     >
       {columns.map(column => {
         const columnCards = filteredCardsByColumn[column.id] || [];
-        const rawColumnCount = (cardsByColumn[column.id] || []).length;
+        const rawColumnCount = (projectScopedCardsByColumn[column.id] || []).length;
         const accent = columnAccent(column.id);
         const isColumnTailDrop =
           dropTarget?.columnId === column.id && dropTarget.cardId === null;
@@ -284,14 +286,6 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
                     <Archive size={13} />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onCreateCardInColumn(column.id)}
-                  className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                  title={`在「${column.title}」中新建任务`}
-                >
-                  <Plus size={13} />
-                </button>
               </div>
             </div>
             <div className="flex-1 space-y-2.5 p-2.5">
@@ -330,6 +324,15 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
                 })
               )}
             </div>
+            <button
+              type="button"
+              onClick={() => onCreateCardInColumn(column.id)}
+              aria-label={`在「${column.title}」中新建任务`}
+              title={`在「${column.title}」中新建任务`}
+              className="mx-2.5 mb-2.5 flex min-h-11 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 text-slate-400 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              <Plus size={17} strokeWidth={2.25} />
+            </button>
           </section>
         );
       })}

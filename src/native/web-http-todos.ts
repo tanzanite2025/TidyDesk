@@ -557,6 +557,8 @@ export function createWebTodosModule(
       id: spawnedId,
       boardId: nextCard.boardId,
       columnId: 'todo',
+      projectId: nextCard.projectId ?? null,
+      projectName: nextCard.projectName ?? null,
       title: nextCard.title,
       priority: normalizeTodoPriority(nextCard.priority),
       startDate: nextStartDate,
@@ -625,6 +627,8 @@ export function createWebTodosModule(
         id: createUuid(),
         boardId: DEFAULT_MOBILE_BOARD.id,
         columnId: colId,
+        projectId: payload.projectId?.trim() || null,
+        projectName: payload.projectName?.trim() || null,
         title: (payload.title || '').trim() || '新待办',
         priority: normalizeTodoPriority(payload.priority),
         startDate,
@@ -737,6 +741,14 @@ export function createWebTodosModule(
         title: payload.title !== undefined ? payload.title.trim() || '未命名待办' : existing.title,
         content: payload.content !== undefined ? payload.content : existing.content,
         columnId: payload.columnId ?? existing.columnId,
+        projectId:
+          payload.projectId !== undefined
+            ? payload.projectId?.trim() || null
+            : (existing.projectId ?? null),
+        projectName:
+          payload.projectName !== undefined
+            ? payload.projectName?.trim() || null
+            : (existing.projectName ?? null),
         priority: payload.priority !== undefined
           ? normalizeTodoPriority(payload.priority)
           : normalizeTodoPriority(existing.priority),

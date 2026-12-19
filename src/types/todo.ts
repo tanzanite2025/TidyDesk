@@ -91,6 +91,8 @@ export interface TodoCard {
   id: string;
   boardId: string;
   columnId: string;
+  projectId?: string | null;
+  projectName?: string | null;
   title: string;
   priority?: TodoPriority;
   startDate?: string | null;
@@ -237,6 +239,8 @@ export interface CreateTodoCardInput {
   title?: string;
   content?: string;
   columnId?: string;
+  projectId?: string | null;
+  projectName?: string | null;
   priority?: TodoPriority;
   startDate?: string | null;
   startTime?: string | null;
@@ -254,6 +258,8 @@ export interface UpdateTodoCardInput {
   title?: string;
   content?: string;
   columnId?: string;
+  projectId?: string | null;
+  projectName?: string | null;
   priority?: TodoPriority;
   startDate?: string | null;
   startTime?: string | null;

@@ -9,6 +9,8 @@ export interface TodoCardLocalDraft {
   title: string;
   content: string;
   columnId?: string;
+  projectId?: string | null;
+  projectName?: string | null;
   priority?: TodoPriority;
   startDate?: string;
   startTime?: string;
@@ -53,6 +55,12 @@ export function parseTodoCardDraftValue(
 
   if (typeof candidate.columnId === 'string' && candidate.columnId.trim()) {
     parsed.columnId = candidate.columnId;
+  }
+  if (typeof candidate.projectId === 'string' || candidate.projectId === null) {
+    parsed.projectId = candidate.projectId;
+  }
+  if (typeof candidate.projectName === 'string' || candidate.projectName === null) {
+    parsed.projectName = candidate.projectName;
   }
   if (typeof candidate.priority === 'string') {
     parsed.priority = normalizeTodoPriority(candidate.priority);

@@ -11,6 +11,7 @@ import { TodoKanbanBoard } from './TodoKanbanBoard';
 import { TodoViewSwitchBar } from './TodoViewSwitchBar';
 import { TodoCommentNotificationBanner, TodoUnreadBell } from './TodoUnreadBell';
 import { TodoWorkspaceSwitchPill } from './TodoWorkspaceSwitchPill';
+import { TodoProjectSelectorSidebar } from './TodoProjectSelectorSidebar';
 import { FloatingWindowFrame } from '../shared/FloatingWindowFrame';
 import {
   DEFAULT_TODO_BOARD_VIEW_PREFERENCE,
@@ -27,6 +28,18 @@ import {
   hasActiveTodoFilter,
   type TodoFilterCriteria
 } from './tagsAndFilter';
+import {
+  cardBelongsToTodoProject,
+  createTodoProjectGroupId,
+  loadTodoProjectGroups,
+  mergeTodoProjectGroupsWithCardProjects,
+  normalizeTodoProjectGroupName,
+  saveTodoProjectGroups,
+  TODO_ALL_PROJECTS_SELECTION,
+  TODO_UNGROUPED_PROJECT_SELECTION,
+  type TodoProjectGroup,
+  type TodoProjectSelection
+} from './todoProjectGroupStorage';
 
 const TodoPanelInner: React.FC = () => {
   const {
@@ -63,6 +76,10 @@ const TodoPanelInner: React.FC = () => {
   const [pendingFocusCardId, setPendingFocusCardId] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<TodoFilterCriteria>(EMPTY_TODO_FILTER);
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [todoProjectGroups, setTodoProjectGroups] = useState<TodoProjectGroup[]>([]);
+  const [selectedProjectSelection, setSelectedProjectSelection] =
+    useState<TodoProjectSelection>(TODO_ALL_PROJECTS_SELECTION);
   const [showArchiveDrawer, setShowArchiveDrawer] = useState(false);
   const [isArchivingDone, setIsArchivingDone] = useState(false);
   const [viewPreference, setViewPreference] = useState<TodoBoardViewPreference>(() => ({
@@ -72,10 +89,76 @@ const TodoPanelInner: React.FC = () => {
   const prepareUpdateFlushRef = useRef<(() => Promise<void>) | null>(null);
 
   const preferenceScope = activeUserId ? `account:${activeUserId}` : 'local:default';
+  const projectGroupScope = activeUserId
+    ? `account:${activeUserId}:${activeWorkspaceId || 'default'}`
+    : 'local:default';
 
   useEffect(() => {
     setViewPreference(loadTodoBoardViewPreference(preferenceScope));
   }, [preferenceScope]);
+
+  useEffect(() => {
+    setTodoProjectGroups(loadTodoProjectGroups(projectGroupScope));
+    try {
+      setSelectedProjectSelection(
+        localStorage.getItem(`tidydesk_todo_project_selection_v1:${projectGroupScope}`) ||
+          TODO_ALL_PROJECTS_SELECTION
+      );
+    } catch {
+      setSelectedProjectSelection(TODO_ALL_PROJECTS_SELECTION);
+    }
+  }, [projectGroupScope]);
+
+  const visibleTodoProjectGroups = useMemo(
+    () => mergeTodoProjectGroupsWithCardProjects(todoProjectGroups, cards),
+    [cards, todoProjectGroups]
+  );
+
+  const selectedProject = visibleTodoProjectGroups.find(
+    project => project.id === selectedProjectSelection
+  );
+
+  const projectCardCounts = useMemo(() => {
+    const activeCards = cards.filter(card => !card.archived && !card.deletedAt);
+    const counts: Record<string, number> = {
+      [TODO_ALL_PROJECTS_SELECTION]: activeCards.length,
+      [TODO_UNGROUPED_PROJECT_SELECTION]: 0
+    };
+    for (const card of activeCards) {
+      if (card.projectId) {
+        counts[card.projectId] = (counts[card.projectId] || 0) + 1;
+      } else {
+        counts[TODO_UNGROUPED_PROJECT_SELECTION] += 1;
+      }
+    }
+    return counts;
+  }, [cards]);
+
+  const selectTodoProject = (projectSelection: TodoProjectSelection) => {
+    setSelectedProjectSelection(projectSelection);
+    try {
+      localStorage.setItem(
+        `tidydesk_todo_project_selection_v1:${projectGroupScope}`,
+        projectSelection
+      );
+    } catch {
+      // Keep the selection active for the current window when local storage is unavailable.
+    }
+  };
+
+  const createTodoProjectGroup = (rawProjectName: string) => {
+    const projectName = normalizeTodoProjectGroupName(rawProjectName);
+    if (!projectName) return;
+    const nextProject = {
+      id: createTodoProjectGroupId(),
+      name: projectName,
+      createdAt: String(Date.now())
+    };
+    const nextGroups = [...todoProjectGroups, nextProject];
+    setTodoProjectGroups(nextGroups);
+    saveTodoProjectGroups(projectGroupScope, nextGroups);
+    selectTodoProject(nextProject.id);
+  };
 
   const updateViewPreference = useCallback(
     (patch: Partial<TodoBoardViewPreference>) => {
@@ -88,20 +171,46 @@ const TodoPanelInner: React.FC = () => {
     [preferenceScope]
   );
 
-  const availableTags = useMemo(() => collectBoardTags(cards), [cards]);
+  const availableTags = useMemo(
+    () =>
+      collectBoardTags(
+        cards.filter(card => cardBelongsToTodoProject(card, selectedProjectSelection))
+      ),
+    [cards, selectedProjectSelection]
+  );
+
+  const projectScopedCardsByColumn = useMemo(() => {
+    if (!board) return {} as Record<string, typeof cards>;
+    const projectCards: Record<string, typeof cards> = {};
+    for (const column of board.columns) {
+      projectCards[column.id] = (cardsByColumn[column.id] || []).filter(card =>
+        cardBelongsToTodoProject(card, selectedProjectSelection)
+      );
+    }
+    return projectCards;
+  }, [board, cardsByColumn, selectedProjectSelection]);
+
+  const selectedProjectCounts = useMemo(() => {
+    const done = (projectScopedCardsByColumn.done || []).length;
+    const total = Object.values(projectScopedCardsByColumn).reduce(
+      (sum, columnCards) => sum + columnCards.length,
+      0
+    );
+    return { open: total - done, done };
+  }, [projectScopedCardsByColumn]);
 
   const filteredCardsByColumn = useMemo(() => {
     if (!board) return {} as Record<string, typeof cards>;
     const filterActive = hasActiveTodoFilter(filterCriteria);
     const next: Record<string, typeof cards> = {};
     for (const column of board.columns) {
-      const columnCards = cardsByColumn[column.id] || [];
+      const columnCards = projectScopedCardsByColumn[column.id] || [];
       next[column.id] = filterActive
         ? filterTodoCards(columnCards, filterCriteria, activeUserId)
         : columnCards;
     }
     return next;
-  }, [activeUserId, board, cardsByColumn, filterCriteria]);
+  }, [activeUserId, board, filterCriteria, projectScopedCardsByColumn]);
 
   const filteredAllCards = useMemo(
     () =>
@@ -119,9 +228,12 @@ const TodoPanelInner: React.FC = () => {
   const totalBoardCardsCount = useMemo(
     () =>
       board
-        ? board.columns.reduce((sum, col) => sum + (cardsByColumn[col.id] || []).length, 0)
+        ? board.columns.reduce(
+            (sum, col) => sum + (projectScopedCardsByColumn[col.id] || []).length,
+            0
+          )
         : 0,
-    [board, cardsByColumn]
+    [board, projectScopedCardsByColumn]
   );
 
   const matchedBoardCardsCount = useMemo(
@@ -162,10 +274,12 @@ const TodoPanelInner: React.FC = () => {
       .getSession()
       .then(snap => {
         setActiveUserId(snap.authMode === 'account' ? snap.activeUserId : null);
+        setActiveWorkspaceId(snap.authMode === 'account' ? snap.workspaceId : null);
       })
       .catch(() => undefined);
     const unsubSession = nativeClient.accounts.onSessionChanged(snap => {
       setActiveUserId(snap.authMode === 'account' ? snap.activeUserId : null);
+      setActiveWorkspaceId(snap.authMode === 'account' ? snap.workspaceId : null);
       clearCommentDraftCache();
       setSelectedCardId(null);
       setCreateModalColumnId(null);
@@ -209,7 +323,13 @@ const TodoPanelInner: React.FC = () => {
 
     setIsCreatingQuick(true);
     try {
-      const created = await createCard({ title, content: '', columnId: 'todo' });
+      const created = await createCard({
+        title,
+        content: '',
+        columnId: 'todo',
+        projectId: selectedProject?.id || null,
+        projectName: selectedProject?.name || null
+      });
       if (created) {
         setQuickTitle('');
       }
@@ -219,20 +339,40 @@ const TodoPanelInner: React.FC = () => {
   };
 
   const handleArchiveDoneColumn = (rawColumnCount: number) => {
+    const projectDoneCards = (cardsByColumn.done || []).filter(card =>
+      cardBelongsToTodoProject(card, selectedProjectSelection)
+    );
+    const projectLabel =
+      selectedProject?.name ||
+      (selectedProjectSelection === TODO_ALL_PROJECTS_SELECTION ? '全部项目' : '未分组');
     if (
       !confirm(
-        `确认将「已完成」列中的 ${rawColumnCount} 项任务全部归档？\n归档后可在顶部归档图标随时查看或恢复。`
+        `确认将「${projectLabel}」的「已完成」列中的 ${rawColumnCount} 项任务全部归档？\n归档后可在顶部归档图标随时查看或恢复。`
       )
     ) {
       return;
     }
     setIsArchivingDone(true);
-    void archiveDoneCards()
-      .then(archivedCount => {
-        if (archivedCount > 0) {
-          setBoardNotice(`已归档 ${archivedCount} 项已完成待办。`);
-        }
-      })
+    void (async () => {
+      if (selectedProjectSelection === TODO_ALL_PROJECTS_SELECTION) {
+        const archivedCount = await archiveDoneCards();
+        if (archivedCount > 0) setBoardNotice(`已归档 ${archivedCount} 项已完成待办。`);
+        return;
+      }
+
+      let archivedCount = 0;
+      for (const card of projectDoneCards) {
+        const saved = await updateCard({ id: card.id, archived: true });
+        if (!saved) break;
+        archivedCount += 1;
+      }
+      if (archivedCount > 0) {
+        setBoardNotice(`已归档 ${archivedCount} 项「${projectLabel}」的已完成待办。`);
+      }
+      if (archivedCount < projectDoneCards.length) {
+        setBoardNotice(`归档已完成 ${archivedCount}/${projectDoneCards.length} 项，请检查错误提示后重试。`);
+      }
+    })()
       .finally(() => setIsArchivingDone(false));
   };
 
@@ -256,7 +396,9 @@ const TodoPanelInner: React.FC = () => {
           <div className="min-w-0">
             <div className="truncate text-[14px] font-black tracking-tight text-slate-900">{board?.title || '待办'}</div>
             <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-              {counts.open} open / {counts.done} done
+              {selectedProjectSelection === TODO_ALL_PROJECTS_SELECTION
+                ? `${counts.open} open / ${counts.done} done`
+                : `${selectedProjectCounts.open} open / ${selectedProjectCounts.done} done`}
             </div>
           </div>
           <TodoWorkspaceSwitchPill />
@@ -395,53 +537,68 @@ const TodoPanelInner: React.FC = () => {
           <div className="grid h-full place-items-center text-[12px] text-slate-400">
             {isLoading ? <Loader2 className="animate-spin text-sky-500" size={24} /> : '待办数据不可用'}
           </div>
-        ) : viewPreference.viewMode === 'gantt' ? (
-          <TodoGanttView
-            ref={ganttViewRef}
-            columns={board.columns}
-            filteredCardsByColumn={filteredCardsByColumn}
-            ganttScale={viewPreference.ganttScale}
-            showUnscheduledInGantt={viewPreference.showUnscheduledInGantt}
-            selectedCardId={selectedCardId}
-            onSelectCard={cardId => {
-              setCreateModalColumnId(null);
-              setSelectedCardId(cardId);
-            }}
-            onCreateCardInColumn={columnId => {
-              setSelectedCardId(null);
-              setCreateModalColumnId(columnId);
-            }}
-            onCommitSchedule={(cardId, patch) => {
-              void updateCard({ id: cardId, ...patch }).then(saved => {
-                if (!saved) {
-                  setBoardNotice('更新任务排期失败，请检查日期边界或网络后重试。');
-                }
-              });
-            }}
-            onScheduleRejected={message => setBoardNotice(message)}
-          />
         ) : (
-          <TodoKanbanBoard
-            columns={board.columns}
-            cards={cards}
-            cardsByColumn={cardsByColumn}
-            filteredCardsByColumn={filteredCardsByColumn}
-            selectedCardId={selectedCardId}
-            isFiltered={hasActiveTodoFilter(filterCriteria)}
-            isArchivingDone={isArchivingDone}
-            onSelectCard={cardId => {
-              setCreateModalColumnId(null);
-              setSelectedCardId(cardId);
-            }}
-            onCreateCardInColumn={columnId => {
-              setSelectedCardId(null);
-              setCreateModalColumnId(columnId);
-            }}
-            onMoveCard={input => {
-              void moveCard(input);
-            }}
-            onArchiveDoneColumn={handleArchiveDoneColumn}
-          />
+          <div className="mx-auto grid min-h-full w-full max-w-[1680px] grid-cols-[220px_minmax(0,1fr)] gap-3.5">
+            <TodoProjectSelectorSidebar
+              projects={visibleTodoProjectGroups}
+              selectedProjectSelection={selectedProjectSelection}
+              projectCardCounts={projectCardCounts}
+              onSelectProject={selectTodoProject}
+              onCreateProject={createTodoProjectGroup}
+            />
+            {viewPreference.viewMode === 'gantt' ? (
+              <TodoGanttView
+                ref={ganttViewRef}
+                columns={board.columns}
+                filteredCardsByColumn={filteredCardsByColumn}
+                ganttScale={viewPreference.ganttScale}
+                showUnscheduledInGantt={viewPreference.showUnscheduledInGantt}
+                selectedCardId={selectedCardId}
+                onSelectCard={cardId => {
+                  setCreateModalColumnId(null);
+                  setSelectedCardId(cardId);
+                }}
+                onCreateCardInColumn={columnId => {
+                  setSelectedCardId(null);
+                  setCreateModalColumnId(columnId);
+                }}
+                onCommitSchedule={(cardId, patch) => {
+                  void updateCard({ id: cardId, ...patch }).then(saved => {
+                    if (!saved) {
+                      setBoardNotice('更新任务排期失败，请检查日期边界或网络后重试。');
+                    }
+                  });
+                }}
+                onScheduleRejected={message => setBoardNotice(message)}
+              />
+            ) : (
+              <TodoKanbanBoard
+                columns={board.columns}
+                cards={cards}
+                cardsByColumn={cardsByColumn}
+                projectScopedCardsByColumn={projectScopedCardsByColumn}
+                filteredCardsByColumn={filteredCardsByColumn}
+                selectedCardId={selectedCardId}
+                isFiltered={
+                  hasActiveTodoFilter(filterCriteria) ||
+                  selectedProjectSelection !== TODO_ALL_PROJECTS_SELECTION
+                }
+                isArchivingDone={isArchivingDone}
+                onSelectCard={cardId => {
+                  setCreateModalColumnId(null);
+                  setSelectedCardId(cardId);
+                }}
+                onCreateCardInColumn={columnId => {
+                  setSelectedCardId(null);
+                  setCreateModalColumnId(columnId);
+                }}
+                onMoveCard={input => {
+                  void moveCard(input);
+                }}
+                onArchiveDoneColumn={handleArchiveDoneColumn}
+              />
+            )}
+          </div>
         )}
       </div>
 
@@ -450,6 +607,9 @@ const TodoPanelInner: React.FC = () => {
         <TodoCardModal
           mode={selectedCardSummary ? 'detail' : 'create'}
           defaultColumnId={createModalColumnId || 'todo'}
+          defaultProjectId={selectedProject?.id || null}
+          defaultProjectName={selectedProject?.name || null}
+          projectGroups={visibleTodoProjectGroups}
           selectedCardSummary={selectedCardSummary}
           onRegisterPrepareFlush={fn => {
             prepareUpdateFlushRef.current = fn;

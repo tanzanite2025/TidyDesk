@@ -266,6 +266,8 @@ pub async fn todos_create_card(
                 "id": card_id,
                 "boardId": board_id,
                 "columnId": column_id,
+                "projectId": payload.project_id.as_deref().map(str::trim).filter(|v| !v.is_empty()),
+                "projectName": payload.project_name.as_deref().map(str::trim).filter(|v| !v.is_empty()),
                 "title": title,
                 "priority": priority,
                 "startDate": start_date,
@@ -386,6 +388,22 @@ pub async fn todos_update_card(
 
             if let Some(title) = payload.title {
                 index["cards"][card_index]["title"] = json!(safe_todo_title(&title, "未命名待办"));
+            }
+            if let Some(project_id) = payload.project_id {
+                let normalized_project_id = project_id.trim();
+                index["cards"][card_index]["projectId"] = if normalized_project_id.is_empty() {
+                    Value::Null
+                } else {
+                    json!(normalized_project_id)
+                };
+            }
+            if let Some(project_name) = payload.project_name {
+                let normalized_project_name = project_name.trim();
+                index["cards"][card_index]["projectName"] = if normalized_project_name.is_empty() {
+                    Value::Null
+                } else {
+                    json!(normalized_project_name.chars().take(80).collect::<String>())
+                };
             }
             if let Some(raw_priority) = payload.priority.as_deref() {
                 let next_priority = parse_todo_priority_input(raw_priority)?;

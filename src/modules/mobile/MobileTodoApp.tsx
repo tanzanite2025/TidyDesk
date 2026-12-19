@@ -18,6 +18,7 @@ import { resolveDefaultMobileServerEndpoint } from '../../native/web-http-helper
 import type { AccountSessionSnapshot, RemoteWorkspaceInfo } from '../../types/todo';
 import { isAttachmentFileOversized, isImageFile } from '../todos/mediaUtils';
 import { TodoCardModal } from '../todos/TodoCardModal';
+import { mergeTodoProjectGroupsWithCardProjects } from '../todos/todoProjectGroupStorage';
 import { TodoArchiveDrawer } from '../todos/TodoArchiveDrawer';
 import { clearCommentDraftCache } from '../todos/TodoCommentsSection';
 import { TodoCardTile } from '../todos/TodoCardTile';
@@ -112,6 +113,10 @@ const MobileBoardContent: React.FC<{
   const [workspaceActionBusy, setWorkspaceActionBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<TodoFilterCriteria>(EMPTY_TODO_FILTER);
+  const projectGroups = useMemo(
+    () => mergeTodoProjectGroupsWithCardProjects([], cards),
+    [cards]
+  );
   const quickPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const uiStateRef = useRef({
     createModalColumnId,
@@ -873,6 +878,7 @@ const MobileBoardContent: React.FC<{
         <TodoCardModal
           mode={selectedCardSummary ? 'detail' : 'create'}
           defaultColumnId={createModalColumnId || activeColumnId}
+          projectGroups={projectGroups}
           selectedCardSummary={selectedCardSummary}
           onSwitchToDetail={cardId => {
             setCreateModalColumnId(null);

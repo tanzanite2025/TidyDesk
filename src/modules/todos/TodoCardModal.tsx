@@ -10,6 +10,7 @@ import {
   Eye,
   FileText,
   FileUp,
+  FolderKanban,
   Heading1,
   Italic,
   Link,
@@ -66,6 +67,7 @@ import { TodoCameraModal } from './TodoCameraModal';
 import { clearCommentDraftCache, TodoCommentsSection } from './TodoCommentsSection';
 import { TodoDueDatePopover } from './TodoDueDatePopover';
 import { TodoSubtasksSection } from './TodoSubtasksSection';
+import type { TodoProjectGroup } from './todoProjectGroupStorage';
 
 type EditorMode = 'write' | 'preview';
 
@@ -173,6 +175,9 @@ const MarkdownToolbar: React.FC<{
 interface TodoCardModalProps {
   mode: 'create' | 'detail';
   defaultColumnId?: string;
+  defaultProjectId?: string | null;
+  defaultProjectName?: string | null;
+  projectGroups: TodoProjectGroup[];
   selectedCardSummary: TodoCard | null;
   onRegisterPrepareFlush?: (fn: (() => Promise<void>) | null) => void;
   onSwitchToDetail: (cardId: string) => void;
@@ -186,6 +191,9 @@ interface TodoCardModalProps {
 export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   mode,
   defaultColumnId = 'todo',
+  defaultProjectId = null,
+  defaultProjectName = null,
+  projectGroups,
   selectedCardSummary,
   onRegisterPrepareFlush,
   onSwitchToDetail,
@@ -226,6 +234,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   // Shared draft state
   const [title, setTitle] = useState('');
   const [columnId, setColumnId] = useState(defaultColumnId);
+  const [projectId, setProjectId] = useState<string | null>(defaultProjectId);
+  const [projectName, setProjectName] = useState<string | null>(defaultProjectName);
   const [priority, setPriority] = useState<TodoPriority>('normal');
   const [startDate, setStartDate] = useState<string>(() =>
     mode === 'create' ? localIsoDate(0) : ''
@@ -257,6 +267,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   const draftRef = useRef({ cardId: null as string | null, title: '', content: '' });
   const formSnapshotRef = useRef({
     columnId: defaultColumnId,
+    projectId: defaultProjectId,
+    projectName: defaultProjectName,
     priority: 'normal' as TodoPriority,
     startDate: '',
     startTime: '',
@@ -270,6 +282,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   });
   formSnapshotRef.current = {
     columnId,
+    projectId,
+    projectName,
     priority,
     startDate,
     startTime,
@@ -297,6 +311,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
           title: nextTitle,
           content: nextContent,
           columnId: snap.columnId,
+          projectId: snap.projectId,
+          projectName: snap.projectName,
           priority: snap.priority,
           startDate: snap.startDate,
           startTime: snap.startTime,
@@ -395,6 +411,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
               setTitle(recoveredCreate.title);
               setContent(recoveredCreate.content);
               if (recoveredCreate.columnId) setColumnId(recoveredCreate.columnId);
+              if (recoveredCreate.projectId !== undefined) setProjectId(recoveredCreate.projectId);
+              if (recoveredCreate.projectName !== undefined) setProjectName(recoveredCreate.projectName);
               if (recoveredCreate.priority) setPriority(recoveredCreate.priority);
               if (recoveredCreate.startDate !== undefined) {
                 setStartDate(recoveredCreate.startDate);
@@ -452,6 +470,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     setDetailCard(null);
     setTitle('');
     setColumnId(defaultColumnId);
+    setProjectId(defaultProjectId);
+    setProjectName(defaultProjectName);
     setPriority('normal');
     setDueDate('');
     setDueTime('');
@@ -467,7 +487,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     setModalNotice(null);
     setCameraTarget(null);
     setActiveMediaSubtaskId(null);
-  }, [defaultColumnId, mode]);
+  }, [defaultColumnId, defaultProjectId, defaultProjectName, mode]);
 
   // Persist full-form create draft automatically once hydration check completes
   useEffect(() => {
@@ -483,6 +503,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     mode,
     persistLocalCardDraft,
     priority,
+    projectId,
+    projectName,
     recurrence,
     startDate,
     startTime,
@@ -518,6 +540,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
       setDetailCard(null);
       setTitle(selectedCardSummary.title);
       setColumnId(selectedCardSummary.columnId);
+      setProjectId(selectedCardSummary.projectId ?? null);
+      setProjectName(selectedCardSummary.projectName ?? null);
       setPriority(normalizeTodoPriority(selectedCardSummary.priority));
       setStartDate(normalizeDueDateInput(selectedCardSummary.startDate) ?? '');
       setStartTime(normalizeDueTimeInput(selectedCardSummary.startTime) ?? '');
@@ -577,6 +601,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
           setContent(detail.content ?? '');
         }
         setColumnId(detail.columnId);
+        setProjectId(detail.projectId ?? null);
+        setProjectName(detail.projectName ?? null);
         setPriority(normalizeTodoPriority(detail.priority));
         setStartDate(normalizeDueDateInput(detail.startDate) ?? '');
         setStartTime(normalizeDueTimeInput(detail.startTime) ?? '');
@@ -723,6 +749,20 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     setTags(normalized);
     if (mode === 'detail' && activeCard) {
       void updateCard({ id: activeCard.id, tags: normalized });
+    }
+  };
+
+  const commitProjectSelection = (nextProjectId: string) => {
+    const selectedProject = projectGroups.find(project => project.id === nextProjectId);
+    const nextProjectName = selectedProject?.name || null;
+    setProjectId(selectedProject?.id || null);
+    setProjectName(nextProjectName);
+    if (mode === 'detail' && activeCard) {
+      void updateCard({
+        id: activeCard.id,
+        projectId: selectedProject?.id || '',
+        projectName: nextProjectName || ''
+      });
     }
   };
 
@@ -906,6 +946,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         title: title.trim() || '新待办',
         content,
         columnId,
+        projectId,
+        projectName,
         priority,
         startDate: finalStartDate ?? '',
         startTime: finalStartTime ?? '',
@@ -1170,6 +1212,22 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
+            <label className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-500">
+              <FolderKanban size={11} className="text-sky-600" />
+              <select
+                value={projectId || ''}
+                onChange={event => commitProjectSelection(event.target.value)}
+                className="max-w-36 bg-transparent text-[10px] font-semibold text-slate-700 outline-none"
+                aria-label="所属项目"
+              >
+                <option value="">未分组</option>
+                {projectGroups.map(project => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             {board?.columns.map(col => (
               <button
                 key={col.id}
