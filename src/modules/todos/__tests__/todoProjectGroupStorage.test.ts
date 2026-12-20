@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TodoCard } from '../../../types/todo';
 import {
+  DEFAULT_UNASSIGNED_TASK_GROUP_NAME,
+  loadUnassignedTaskGroupName,
   mergeTodoProjectGroupsWithCardProjects,
+  saveUnassignedTaskGroupName,
   type TodoProjectGroup
 } from '../todoProjectGroupStorage';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function makeCard(overrides: Partial<TodoCard>): TodoCard {
   return {
@@ -20,6 +27,22 @@ function makeCard(overrides: Partial<TodoCard>): TodoCard {
 }
 
 describe('todo project group storage', () => {
+  it('saves custom names for unassigned tasks separately by workspace', () => {
+    const storedNames = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storedNames.get(key) || null,
+      setItem: (key: string, value: string) => storedNames.set(key, value)
+    });
+
+    expect(saveUnassignedTaskGroupName('account:user-a:workspace-a', '  临时 任务  ')).toBe(
+      '临时 任务'
+    );
+    expect(loadUnassignedTaskGroupName('account:user-a:workspace-a')).toBe('临时 任务');
+    expect(loadUnassignedTaskGroupName('account:user-a:workspace-b')).toBe(
+      DEFAULT_UNASSIGNED_TASK_GROUP_NAME
+    );
+  });
+
   it('uses the newest task project name when a locally saved name is stale', () => {
     const savedProjects: TodoProjectGroup[] = [
       { id: 'project-1', name: '旧项目名', createdAt: '100' }

@@ -31,10 +31,13 @@ import {
 import {
   cardBelongsToTodoProject,
   createTodoProjectGroupId,
+  DEFAULT_UNASSIGNED_TASK_GROUP_NAME,
+  loadUnassignedTaskGroupName,
   loadTodoProjectGroups,
   mergeTodoProjectGroupsWithCardProjects,
   normalizeTodoProjectGroupName,
   saveTodoProjectGroups,
+  saveUnassignedTaskGroupName,
   TODO_UNGROUPED_PROJECT_SELECTION,
   type TodoProjectGroup,
   type TodoProjectSelection
@@ -75,6 +78,9 @@ const TodoPanelInner: React.FC = () => {
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [todoProjectGroups, setTodoProjectGroups] = useState<TodoProjectGroup[]>([]);
+  const [unassignedTaskGroupName, setUnassignedTaskGroupName] = useState(
+    DEFAULT_UNASSIGNED_TASK_GROUP_NAME
+  );
   const [selectedProjectSelection, setSelectedProjectSelection] = useState<TodoProjectSelection>('');
   const [showArchiveDrawer, setShowArchiveDrawer] = useState(false);
   const [isArchivingDone, setIsArchivingDone] = useState(false);
@@ -96,6 +102,7 @@ const TodoPanelInner: React.FC = () => {
   useEffect(() => {
     const savedProjects = loadTodoProjectGroups(projectGroupScope);
     setTodoProjectGroups(savedProjects);
+    setUnassignedTaskGroupName(loadUnassignedTaskGroupName(projectGroupScope));
     try {
       const savedSelection = localStorage.getItem(
         `tidydesk_todo_project_selection_v1:${projectGroupScope}`
@@ -121,7 +128,7 @@ const TodoPanelInner: React.FC = () => {
   const boardTitle = board?.title || '待办';
   const selectedBoardTitle = selectedProject
     ? `${boardTitle} · ${selectedProject.name}`
-    : `${boardTitle} · 未归属任务`;
+    : `${boardTitle} · ${unassignedTaskGroupName}`;
 
   const projectCardCounts = useMemo(() => {
     const activeCards = cards.filter(card => !card.archived && !card.deletedAt);
@@ -189,8 +196,15 @@ const TodoPanelInner: React.FC = () => {
     rawProjectName: string
   ): Promise<boolean> => {
     const projectName = normalizeTodoProjectGroupName(rawProjectName);
+    if (!projectName) return false;
+
+    if (projectId === TODO_UNGROUPED_PROJECT_SELECTION) {
+      setUnassignedTaskGroupName(saveUnassignedTaskGroupName(projectGroupScope, projectName));
+      return true;
+    }
+
     const project = visibleTodoProjectGroups.find(item => item.id === projectId);
-    if (!project || !projectName) return false;
+    if (!project) return false;
 
     clearError();
     setBoardNotice(null);
@@ -406,7 +420,7 @@ const TodoPanelInner: React.FC = () => {
     const projectDoneCards = (cardsByColumn.done || []).filter(card =>
       cardBelongsToTodoProject(card, selectedProjectSelection)
     );
-    const projectLabel = selectedProject?.name || '未归属任务';
+    const projectLabel = selectedProject?.name || unassignedTaskGroupName;
     if (
       !confirm(
         `确认将「${projectLabel}」的「已完成」列中的 ${rawColumnCount} 项任务全部归档？\n归档后可在顶部归档图标随时查看或恢复。`
@@ -597,6 +611,7 @@ const TodoPanelInner: React.FC = () => {
               projects={visibleTodoProjectGroups}
               selectedProjectSelection={selectedProjectSelection}
               projectCardCounts={projectCardCounts}
+              unassignedTaskGroupName={unassignedTaskGroupName}
               onSelectProject={selectTodoProject}
               onCreateProject={createTodoProjectGroup}
               onRenameProject={renameTodoProjectGroup}

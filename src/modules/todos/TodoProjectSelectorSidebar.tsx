@@ -10,6 +10,7 @@ interface TodoProjectSelectorSidebarProps {
   projects: TodoProjectGroup[];
   selectedProjectSelection: TodoProjectSelection;
   projectCardCounts: Record<string, number>;
+  unassignedTaskGroupName: string;
   onSelectProject: (projectSelection: TodoProjectSelection) => void;
   onCreateProject: (projectName: string) => void;
   onRenameProject: (projectId: string, projectName: string) => Promise<boolean>;
@@ -19,6 +20,7 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
   projects,
   selectedProjectSelection,
   projectCardCounts,
+  unassignedTaskGroupName,
   onSelectProject,
   onCreateProject,
   onRenameProject
@@ -33,6 +35,11 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
     const projectName = newProjectName.trim();
     if (!projectName) return;
     onCreateProject(projectName);
+    setNewProjectName('');
+    setIsCreatingProject(false);
+  };
+
+  const cancelNewProject = () => {
     setNewProjectName('');
     setIsCreatingProject(false);
   };
@@ -64,7 +71,7 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
     ...(projectCardCounts[TODO_UNGROUPED_PROJECT_SELECTION] > 0
       ? [{
           id: TODO_UNGROUPED_PROJECT_SELECTION,
-          name: '未归属任务',
+          name: unassignedTaskGroupName,
           count: projectCardCounts[TODO_UNGROUPED_PROJECT_SELECTION]
         }]
       : []),
@@ -84,12 +91,18 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
         </div>
         <button
           type="button"
-          onClick={() => setIsCreatingProject(value => !value)}
+          onClick={() => {
+            if (isCreatingProject) {
+              cancelNewProject();
+            } else {
+              setIsCreatingProject(true);
+            }
+          }}
           className="rounded-md p-1 text-slate-400 hover:bg-sky-50 hover:text-sky-600"
-          title="新建项目"
-          aria-label="新建项目"
+          title={isCreatingProject ? '取消新建项目' : '新建项目'}
+          aria-label={isCreatingProject ? '取消新建项目' : '新建项目'}
         >
-          <Plus size={14} />
+          {isCreatingProject ? <X size={14} /> : <Plus size={14} />}
         </button>
       </div>
 
@@ -105,21 +118,29 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
                 submitNewProject();
               }
               if (event.key === 'Escape') {
-                setIsCreatingProject(false);
-                setNewProjectName('');
+                cancelNewProject();
               }
             }}
             placeholder="项目名称"
             className="h-8 w-full rounded-md border border-sky-200 bg-white px-2 text-[11px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400"
           />
-          <button
-            type="button"
-            onClick={submitNewProject}
-            disabled={!newProjectName.trim()}
-            className="mt-1.5 w-full rounded-md bg-sky-600 px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            添加项目
-          </button>
+          <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_auto] gap-1.5">
+            <button
+              type="button"
+              onClick={submitNewProject}
+              disabled={!newProjectName.trim()}
+              className="rounded-md bg-sky-600 px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              添加项目
+            </button>
+            <button
+              type="button"
+              onClick={cancelNewProject}
+              className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-100"
+            >
+              取消
+            </button>
+          </div>
         </div>
       )}
 
@@ -199,17 +220,15 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
                     </span>
                     {isActive && <Check size={12} className="shrink-0" />}
                   </button>
-                  {project.id !== TODO_UNGROUPED_PROJECT_SELECTION && (
-                    <button
-                      type="button"
-                      onClick={() => beginRenameProject(project.id, project.name)}
-                      className="rounded-md p-1 text-slate-300 hover:bg-sky-50 hover:text-sky-600"
-                      title={`重命名项目 ${project.name}`}
-                      aria-label={`重命名项目 ${project.name}`}
-                    >
-                      <Pencil size={12} />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => beginRenameProject(project.id, project.name)}
+                    className="rounded-md p-1 text-slate-300 hover:bg-sky-50 hover:text-sky-600"
+                    title={`重命名${project.id === TODO_UNGROUPED_PROJECT_SELECTION ? '任务分组' : '项目'} ${project.name}`}
+                    aria-label={`重命名${project.id === TODO_UNGROUPED_PROJECT_SELECTION ? '任务分组' : '项目'} ${project.name}`}
+                  >
+                    <Pencil size={12} />
+                  </button>
                 </>
               )}
             </div>
