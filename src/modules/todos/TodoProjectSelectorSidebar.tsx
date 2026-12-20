@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, FolderKanban, Plus } from 'lucide-react';
+import { Check, FolderKanban, Pencil, Plus, X } from 'lucide-react';
 import type {
   TodoProjectGroup,
   TodoProjectSelection
@@ -12,6 +12,7 @@ interface TodoProjectSelectorSidebarProps {
   projectCardCounts: Record<string, number>;
   onSelectProject: (projectSelection: TodoProjectSelection) => void;
   onCreateProject: (projectName: string) => void;
+  onRenameProject: (projectId: string, projectName: string) => Promise<boolean>;
 }
 
 export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProps> = ({
@@ -19,10 +20,14 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
   selectedProjectSelection,
   projectCardCounts,
   onSelectProject,
-  onCreateProject
+  onCreateProject,
+  onRenameProject
 }) => {
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName, setEditingProjectName] = useState('');
+  const [isSavingProjectName, setIsSavingProjectName] = useState(false);
 
   const submitNewProject = () => {
     const projectName = newProjectName.trim();
@@ -30,6 +35,29 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
     onCreateProject(projectName);
     setNewProjectName('');
     setIsCreatingProject(false);
+  };
+
+  const beginRenameProject = (projectId: string, projectName: string) => {
+    setEditingProjectId(projectId);
+    setEditingProjectName(projectName);
+  };
+
+  const cancelRenameProject = () => {
+    setEditingProjectId(null);
+    setEditingProjectName('');
+  };
+
+  const submitProjectRename = async (projectId: string) => {
+    const projectName = editingProjectName.trim();
+    if (!projectName || isSavingProjectName) return;
+
+    setIsSavingProjectName(true);
+    try {
+      const saved = await onRenameProject(projectId, projectName);
+      if (saved) cancelRenameProject();
+    } finally {
+      setIsSavingProjectName(false);
+    }
   };
 
   const projectRows = [
@@ -103,27 +131,88 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
         )}
         {projectRows.map(project => {
           const isActive = selectedProjectSelection === project.id;
+          const isEditing = editingProjectId === project.id;
           return (
-            <button
-              key={project.id}
-              type="button"
-              onClick={() => onSelectProject(project.id)}
-              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
-                isActive
-                  ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">{project.name}</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] ${
-                  isActive ? 'bg-white text-sky-700' : 'bg-slate-100 text-slate-500'
-                }`}
-              >
-                {project.count}
-              </span>
-              {isActive && <Check size={12} className="shrink-0" />}
-            </button>
+            <div key={project.id} className="flex items-center gap-1">
+              {isEditing ? (
+                <form
+                  className="flex min-w-0 flex-1 items-center gap-1"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    void submitProjectRename(project.id);
+                  }}
+                >
+                  <input
+                    autoFocus
+                    maxLength={80}
+                    value={editingProjectName}
+                    onChange={event => setEditingProjectName(event.target.value)}
+                    onFocus={event => event.currentTarget.select()}
+                    onKeyDown={event => {
+                      if (event.key === 'Escape' && !isSavingProjectName) {
+                        event.preventDefault();
+                        cancelRenameProject();
+                      }
+                    }}
+                    aria-label="项目名称"
+                    disabled={isSavingProjectName}
+                    className="h-8 min-w-0 flex-1 rounded-md border border-sky-300 bg-white px-2 text-[11px] text-slate-800 outline-none focus:border-sky-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!editingProjectName.trim() || isSavingProjectName}
+                    className="rounded-md p-1 text-sky-600 hover:bg-sky-50 disabled:opacity-40"
+                    title="保存项目名称"
+                    aria-label="保存项目名称"
+                  >
+                    <Check size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSavingProjectName}
+                    onClick={cancelRenameProject}
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+                    title="取消重命名"
+                    aria-label="取消重命名"
+                  >
+                    <X size={13} />
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onSelectProject(project.id)}
+                    className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                      isActive
+                        ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">{project.name}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] ${
+                        isActive ? 'bg-white text-sky-700' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {project.count}
+                    </span>
+                    {isActive && <Check size={12} className="shrink-0" />}
+                  </button>
+                  {project.id !== TODO_UNGROUPED_PROJECT_SELECTION && (
+                    <button
+                      type="button"
+                      onClick={() => beginRenameProject(project.id, project.name)}
+                      className="rounded-md p-1 text-slate-300 hover:bg-sky-50 hover:text-sky-600"
+                      title={`重命名项目 ${project.name}`}
+                      aria-label={`重命名项目 ${project.name}`}
+                    >
+                      <Pencil size={12} />
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           );
         })}
       </div>

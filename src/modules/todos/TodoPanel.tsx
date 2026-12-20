@@ -171,15 +171,57 @@ const TodoPanelInner: React.FC = () => {
   const createTodoProjectGroup = (rawProjectName: string) => {
     const projectName = normalizeTodoProjectGroupName(rawProjectName);
     if (!projectName) return;
+    const createdAt = String(Date.now());
     const nextProject = {
       id: createTodoProjectGroupId(),
       name: projectName,
-      createdAt: String(Date.now())
+      createdAt,
+      updatedAt: createdAt
     };
     const nextGroups = [...todoProjectGroups, nextProject];
     setTodoProjectGroups(nextGroups);
     saveTodoProjectGroups(projectGroupScope, nextGroups);
     selectTodoProject(nextProject.id);
+  };
+
+  const renameTodoProjectGroup = async (
+    projectId: string,
+    rawProjectName: string
+  ): Promise<boolean> => {
+    const projectName = normalizeTodoProjectGroupName(rawProjectName);
+    const project = visibleTodoProjectGroups.find(item => item.id === projectId);
+    if (!project || !projectName) return false;
+
+    clearError();
+    setBoardNotice(null);
+
+    const cardsToRename = cards.filter(
+      card => card.projectId === projectId && !card.deletedAt && card.projectName !== projectName
+    );
+    let renamedCardCount = 0;
+    for (const card of cardsToRename) {
+      const saved = await updateCard({ id: card.id, projectName });
+      if (!saved) break;
+      renamedCardCount += 1;
+    }
+
+    const existingProject = todoProjectGroups.find(item => item.id === projectId);
+    const updatedAt = String(Date.now());
+    const nextGroups = existingProject
+      ? todoProjectGroups.map(item =>
+          item.id === projectId ? { ...item, name: projectName, updatedAt } : item
+        )
+      : [...todoProjectGroups, { ...project, name: projectName, updatedAt }];
+    setTodoProjectGroups(nextGroups);
+    saveTodoProjectGroups(projectGroupScope, nextGroups);
+
+    if (renamedCardCount < cardsToRename.length) {
+      const pendingCount = cardsToRename.length - renamedCardCount;
+      setBoardNotice(`项目已改名，还有 ${pendingCount} 项任务名称未能同步，再次保存可重试。`);
+      return false;
+    }
+
+    return true;
   };
 
   const updateViewPreference = useCallback(
@@ -557,6 +599,7 @@ const TodoPanelInner: React.FC = () => {
               projectCardCounts={projectCardCounts}
               onSelectProject={selectTodoProject}
               onCreateProject={createTodoProjectGroup}
+              onRenameProject={renameTodoProjectGroup}
             />
             {viewPreference.viewMode === 'gantt' ? (
               <TodoGanttView

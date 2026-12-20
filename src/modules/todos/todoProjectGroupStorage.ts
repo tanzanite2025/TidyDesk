@@ -6,6 +6,7 @@ export interface TodoProjectGroup {
   id: string;
   name: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type TodoProjectSelection = string;
@@ -56,12 +57,33 @@ export function mergeTodoProjectGroupsWithCardProjects(
   existingGroups: TodoProjectGroup[],
   cards: TodoCard[]
 ): TodoProjectGroup[] {
-  const groups = [...existingGroups];
+  const cardProjectNames = new Map<string, { name: string; updatedAt: number }>();
+  for (const card of cards) {
+    if (card.deletedAt) continue;
+    const projectId = card.projectId?.trim();
+    const projectName = normalizeTodoProjectGroupName(card.projectName || '');
+    if (!projectId || !projectName) continue;
+
+    const updatedAt = Number(card.updatedAt) || 0;
+    const current = cardProjectNames.get(projectId);
+    if (!current || updatedAt >= current.updatedAt) {
+      cardProjectNames.set(projectId, { name: projectName, updatedAt });
+    }
+  }
+
+  const groups = existingGroups.map(group => {
+    const cardProject = cardProjectNames.get(group.id);
+    const groupUpdatedAt = Number(group.updatedAt || group.createdAt) || 0;
+    return cardProject && cardProject.updatedAt > groupUpdatedAt
+      ? { ...group, name: cardProject.name }
+      : group;
+  });
   const knownIds = new Set(groups.map(group => group.id));
   for (const card of cards) {
+    if (card.deletedAt) continue;
     const projectId = card.projectId?.trim();
     if (!projectId || knownIds.has(projectId)) continue;
-    const projectName = normalizeTodoProjectGroupName(card.projectName || '') || '未命名项目';
+    const projectName = cardProjectNames.get(projectId)?.name || '未命名项目';
     groups.push({
       id: projectId,
       name: projectName,
