@@ -1,5 +1,6 @@
 use super::attachments::{
-    finalize_card_attachments_delete, remove_attachment_files, rollback_card_attachments_delete,
+    finalize_card_attachments_delete, move_project_card_attachments, remove_attachment_files,
+    rollback_card_attachments_delete, rollback_project_card_attachment_move,
     stage_card_attachments_delete,
 };
 use super::model::{
@@ -380,6 +381,10 @@ pub async fn todos_update_card(
             let mut index = read_todo_index_unlocked(&app)?;
             let valid_column_ids = todo_column_ids(&index);
             let card_index = find_todo_card_index(&index, &payload.id)?;
+            let previous_project_id = index["cards"][card_index]["projectId"]
+                .as_str()
+                .map(str::to_string);
+            let mut moved_attachments = None;
             let previous_column = index["cards"][card_index]["columnId"]
                 .as_str()
                 .unwrap_or("todo")
@@ -552,6 +557,16 @@ pub async fn todos_update_card(
             let updated_card = index["cards"][card_index].clone();
             index["boards"][0]["updatedAt"] = json!(now);
 
+            let next_project_id = updated_card["projectId"].as_str().map(str::to_string);
+            if previous_project_id != next_project_id {
+                moved_attachments = move_project_card_attachments(
+                    &app,
+                    &payload.id,
+                    previous_project_id.as_deref(),
+                    next_project_id.as_deref(),
+                )?;
+            }
+
             let latest_content = if let Some(ref content) = next_content {
                 content.clone()
             } else {
@@ -559,16 +574,24 @@ pub async fn todos_update_card(
             };
 
             if let Some(ref spawned) = spawned_card {
-                update_todo_card_with_spawned_in_db(
+                if let Err(err) = update_todo_card_with_spawned_in_db(
                     &app,
                     &index,
                     &updated_card,
                     next_content.as_deref(),
                     spawned,
                     &latest_content,
-                )?;
+                ) {
+                    rollback_project_card_attachment_move(moved_attachments.as_ref());
+                    return Err(err);
+                }
             } else {
-                update_todo_card_in_db(&app, &index, &updated_card, next_content.as_deref())?;
+                if let Err(err) =
+                    update_todo_card_in_db(&app, &index, &updated_card, next_content.as_deref())
+                {
+                    rollback_project_card_attachment_move(moved_attachments.as_ref());
+                    return Err(err);
+                }
             }
 
             let mut outbox_batch = Vec::new();
@@ -583,7 +606,8 @@ pub async fn todos_update_card(
                         .cloned()
                         .unwrap_or_default();
                     if !card_has_attachment_id(&card_atts, &next_subtasks, orphan_id) {
-                        remove_attachment_files(&app, &payload.id, orphan_att)?;
+                        let project_id = updated_card["projectId"].as_str();
+                        remove_attachment_files(&app, &payload.id, project_id, orphan_att)?;
                         if let Some(item) = make_attachment_outbox_item(
                             &payload.id,
                             None,
@@ -648,11 +672,13 @@ pub async fn todos_delete_card(app: AppHandle, card_id: String) -> Result<Value,
             let sync_active = is_account_sync_active(&app);
             let mut deleted_snapshot = json!({ "id": card_id.clone(), "deletedAt": now.clone() });
             let mut deleted_attachments = Vec::new();
+            let mut card_project_id = None;
 
             if sync_active {
                 if let Ok(card_index) = find_todo_card_index(&index, &card_id) {
                     let actor_id = current_actor_id(&app);
                     let card = &mut index["cards"][card_index];
+                    card_project_id = card["projectId"].as_str().map(str::to_string);
                     deleted_attachments = collect_card_attachment_refs(card);
                     let base_revision = card["revision"].as_u64().unwrap_or(1);
                     card["deletedAt"] = json!(now.clone());
@@ -664,6 +690,13 @@ pub async fn todos_delete_card(app: AppHandle, card_id: String) -> Result<Value,
                         build_card_outbox_payload(card, String::new(), base_revision);
                 }
             } else {
+                if let Some(card) = index["cards"].as_array().and_then(|cards| {
+                    cards
+                        .iter()
+                        .find(|card| card["id"].as_str() == Some(card_id.as_str()))
+                }) {
+                    card_project_id = card["projectId"].as_str().map(str::to_string);
+                }
                 index["cards"]
                     .as_array_mut()
                     .ok_or_else(|| "todo index cards is not an array".to_string())?
@@ -683,7 +716,8 @@ pub async fn todos_delete_card(app: AppHandle, card_id: String) -> Result<Value,
                         .cloned()
                 })
                 .flatten();
-            let staged_attachments_dir = stage_card_attachments_delete(&app, &card_id)?;
+            let staged_attachments_dir =
+                stage_card_attachments_delete(&app, &card_id, card_project_id.as_deref())?;
             if let Err(err) =
                 delete_todo_card_in_db(&app, &index, &card_id, tombstone_card.as_ref())
             {

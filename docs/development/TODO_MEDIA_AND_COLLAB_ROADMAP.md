@@ -1,10 +1,11 @@
 # TidyDesk TODO 富媒体与多账号服务端协同演进路线图
 
-> **定位**：作为 TidyDesk 从“单机整理工具（v3.5.0）”向“Trello 式拍照/附件看板 + 服务端多账号 + 移动端协同”演进的长期施工清单。每完成一个阶段，请同步勾选对应检查项并更新阶段状态与关联提交记录。
+> **定位**：记录 TODO 附件、多账号隔离与同步能力的实施阶段和验收状态。每完成一个阶段，请同步勾选对应检查项并更新阶段状态与关联提交记录。
 > - 技术架构、端到端数据链路图与移动端/同步断层规范见：[TODO 数据链路与桌面/移动端协同架构指南](./TODO_SYNC_AND_MOBILE_ARCHITECTURE.md)
+> - 项目级本机附件目录与 PDF / Excel 预览设计见：[TODO 项目物理文件夹与附件预览设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)
 > - 文档总入口见：[TidyDesk 文档中心](../README.md)
 >
-> **最后更新**：2026-11-23（对齐单机多维加固 `40/40` 单测与跨端架构规范）
+> **最后核对**：2026-12-22（校正附件类型、哈希实现与当前打开行为，补充项目级目录设计）
 
 ---
 
@@ -36,6 +37,7 @@
 | **Phase 2.5** | 同步前置断层补齐与跨平台内核解耦（详设见[架构指南](./TODO_SYNC_AND_MOBILE_ARCHITECTURE.md)） | ✅ 代码已完成 | 服务端上线前置 |
 | **Phase 3** | 最小可用服务端与离线优先增量同步 | 🚧 代码已完成（待双端联调验收，`50/50` + `3/3` 单测） | 服务端上线 MVP |
 | **Phase 4** | 实时协同推送与桌面 / 移动端协同扩展 | 🚧 代码已完成（待双端真机联调，`52/52` + `4/4` 单测） | 多端实时协同 |
+| **Phase 5** | 项目级本机附件目录与 PDF / Excel 预览 | 🚧 第一版已实现，待实机验收 | 待定 |
 
 ---
 
@@ -51,25 +53,25 @@
 
 ---
 
-### Phase 1：单机 Trello 式拍照 / 图片附件 TODO 看板（代码已落地，待实机验收）
+### Phase 1：单机 TODO 图片与通用文件附件（代码已落地，待实机验收）
 
-> **核心目标**：在不引入服务器的情况下，让本地 TODO 窗口完整支持卡片封面图、拍照上传、截屏直接入卡、多图片附件管理与缩略图流畅渲染。
+> **核心目标**：支持本地 TODO 图片采集与预览、通用文件附件管理，并保持附件数据与卡片索引分离。
 
 #### 1.1 数据结构与存储布局扩展
 - [x] 在 `src/types/todo.ts` 与 `src-tauri/src/todos/model.rs` 扩展卡片与附件模型（保持与 `boards.json` 既有字段及扩展字段兼容）：
-  - `attachments`: `Array<{ id, kind: 'image' | 'video', originalName, fileName, thumbFileName, width, height, aspectRatio, orientation, exifOrientation, focalPoint, previewMode, sha256, syncState, sizeBytes, mimeType, createdAt }>`（当前已落地 `image`，`video` 类型与分层页签已预留）
+  - `attachments`: `Array<{ id, kind: 'image' | 'video' | 'file', originalName, fileName, thumbFileName?, width, height, aspectRatio?, orientation?, exifOrientation?, focalPoint?, previewMode?, sha256, syncState, sizeBytes, mimeType, createdAt }>`（当前已落地 `image` 与通用文件 `file`，`video` 仅保留类型）
   - `coverAttachmentId`: `string | null`（看板列表封面图引用）
-  - `subtasks`: `Array<{ id, title, completed, position, attachments, attachmentCount, createdAt, updatedAt }>`（独立结构化子任务清单，通过统一 `cardId + optional subtaskId` 归属抽象共用主卡三层图片管线与相机/截屏/拖拽/灯箱；删子任务自动清理孤儿文件并修正悬空封面；看板卡片瓷砖统一聚合进度条与双格预览）
-- [x] 在 `src-tauri/src/todos/attachments.rs` 建立卡片附件目录：`app_data_dir()/todos/attachments/<card_id>/`（原图无损保留 + EXIF 朝向自动校正后最大边 `480px` 等比缩略图 `thumb_<att_id>.png`，基于 Windows CNG 计算 SHA-256 指纹）。
-- [x] 更新 `todos_delete_card`（`src-tauri/src/todos/card_commands.rs`）：采用“隔离重命名附件目录 → 更新 `boards.json` → 物理清理”两阶段删除，杜绝孤儿图片残留在磁盘。
+  - `subtasks`: `Array<{ id, title, completed, position, attachments, attachmentCount, createdAt, updatedAt }>`（独立结构化子任务清单，附件通过统一 `cardId + optional subtaskId` 归属；主卡和子任务共用文件添加与删除流程；图片支持相机、截屏和灯箱；删子任务会清理其附件并修正悬空封面）
+- [x] 在 `src-tauri/src/todos/attachments.rs` 建立项目级卡片附件目录：`<account_todos_root>/attachments/projects/<project_id>/cards/<card_id>/attachments/`。图片保留原图并生成最大边为 `480px` 的缩略图；通用文件保存原始文件。SHA-256 由纯 Rust 实现计算。
+- [x] 更新卡片删除流程：暂存卡片附件目录、提交删除，再执行物理清理；失败时恢复目录，避免孤儿附件或误删。
 
 #### 1.2 协议扩展与按需加载
-- [x] 在 `src-tauri/src/asset_protocol.rs` 新增 `TodoAttachment` 安全路由（严格校验 `<card_id>` 与文件名白名单，拒绝 `..` 路径穿越），通过 `tidydesk-asset://localhost/todos/<card_id>/<file>` 输出。
+- [x] 在 `src-tauri/src/asset_protocol.rs` 新增 `TodoAttachment` 安全路由（严格校验 `<project_id>`、`<card_id>` 与文件名白名单，拒绝 `..` 路径穿越），通过 `tidydesk-asset://localhost/todos/project/<project_id>/<card_id>/<file>` 输出，并兼容旧卡片路径。
 - [x] 彻底分离看板摘要（Summary）与卡片详情（Detail）：`todos_read_state` 仅下发 `summaryText`、封面优先的 `previewAttachments`（最多 2 项，聚合主卡与子任务附件）与 `extraAttachmentCount`，剔除长正文与全量附件数组；`todos_get_card_detail` 按卡号与 `revision` 版本号按需水合详情；卡片预览改用锁定纵横比（1 项 `aspect-[16/10]` / 2+ 项 `grid-cols-2 + aspect-[4/3]`）搭配 `focalPoint` 非破坏性取景，超出 2 项显示 `+N 点击查看`。
 - [ ] 如后续需要本地音视频附件回放，在 `src-tauri/tauri.conf.json` 的 `media-src` 同步放行 `tidydesk-asset: http://tidydesk-asset.localhost`。
 
 #### 1.3 拍照、截图与本地上传入口
-- [x] **本地图片/粘贴导入**：支持原生文件选择框导入（PNG/JPG/WebP）、桌面拖拽投放及弹窗 `Ctrl+V` 粘贴图片（自动路由至当前聚焦的子任务或主卡片），Rust 后端转存并生成 `480px` 朝向校正缩略图。
+- [x] **图片与通用文件导入**：支持原生文件选择框和任务详情附件区域拖入图片或常见通用文件；图片支持弹窗 `Ctrl+V` 粘贴并按当前目标归属主卡或子任务，Rust 后端保存文件并为图片生成 `480px` 朝向校正缩略图。PDF、Excel 等文件可在 TidyDesk 内只读预览，也可调用桌面系统默认程序打开。
 - [x] **截屏直接生成任务图**：复用 `capture/screen_gdi.rs` + `SnipOverlayApp.tsx`（`SnipTarget::TodoCard { card_id, subtask_id }`），完成或取消均可靠恢复 `todos` 窗口并广播 `todos-updated`。
 - [x] **摄像头拍照任务**：前端基于 `<video>` + `getUserMedia` + `<canvas>` 实现 `TodoCameraModal.tsx`（含多摄像头切换、重拍与退出停轨释放，拒权/无设备显式提示，主卡与子任务共用同一弹窗组件）。
 
@@ -111,17 +113,17 @@
 
 ### Phase 3：最小可用协同服务端与异步增量同步（🚧 代码已完成，待双端实机联调）
 
-> **核心目标**：部署后端服务，实现多账号鉴权、工作空间权限隔离、图片对象存储直传，以及客户端与服务端之间的离线优先增量同步。
+> **核心目标**：部署后端服务，实现多账号鉴权、工作空间权限隔离、媒体与通用文件对象存储直传，以及客户端与服务端之间的离线优先增量同步。
 
 #### 3.1 服务端建设（零依赖 Node.js MVP + Docker Compose PostgreSQL/MinIO 生产蓝图）
 - [x] **API 服务与本地测试**：新增 `server/`（`server/src/{index,auth,store,merge}.mjs`、`server/test/sync.test.mjs`），提供：
   - **认证与权限（Auth + RBAC）**：`POST /api/v1/auth/verify`（仅校验 Token 与 User ID，不耦合业务拉取）及基于 Workspace 成员角色（Owner/Admin/Member/Viewer）的读写边界校验（Viewer 写入拒绝 `403`）。
   - **生产数据库 Schema**：在 `server/sql/schema.sql` 定义 `users`、`workspaces`、`workspace_members`、`boards`、`cards`、`subtasks`、`attachments`、`sync_events` 表。
-- [x] **媒体秒传与二进制存储**：
-  - 实现 `POST /api/v1/media/presign`（凭 `sha256` 秒传去重）与 `PUT/GET /api/v1/media/blob/:kind/:key`（`thumb`/`original` 分层存取，限制 `25 MB` 与防路径穿越），同时在 `server/docker-compose.yml` 预留 PostgreSQL + MinIO 生产部署栈。
+- [x] **媒体与文件秒传及二进制存储**：
+  - 实现 `POST /api/v1/media/presign`（凭 `sha256` 秒传去重）与 `PUT/GET /api/v1/media/blob/:kind/:key`（支持图片 `thumb` / `original` 和通用文件 `file`，限制 `25 MB` 与防路径穿越），同时在 `server/docker-compose.yml` 预留 PostgreSQL + MinIO 生产部署栈。
 
 #### 3.2 客户端同步引擎接入（Rust 侧）
-- [x] 在 `src-tauri/Cargo.toml` 启用 `reqwest 0.13.3`，新增 `src-tauri/src/sync/{http_transport.rs,engine.rs,merge.rs}`：实现附件缩略图+原图直传、Push Outbox 并发安全 ACK、Pull 游标增量合并（`subtasks`/`attachments` 成员级 ID 并集归并 + 长正文冲突副本保留 + 超期 Tombstone GC）及快捷便签同步。
+- [x] 在 `src-tauri/Cargo.toml` 启用 `reqwest 0.13.3`，新增 `src-tauri/src/sync/{http_transport.rs,engine.rs,merge.rs}`：实现图片缩略图与原图、通用文件直传，Push Outbox 并发安全 ACK，Pull 游标增量合并（`subtasks`/`attachments` 成员级 ID 并集归并 + 长正文冲突副本保留 + 超期 Tombstone GC）及快捷便签同步。
 - [x] 扩展 `asset_protocol.rs` 与 `todos/store.rs`：拉取远端卡片时优先预取 `480px` 缩略图回写本地缓存；本地缺失原图时由 `asset_protocol` 按需从远端懒下载回写后直接输出 `200 OK`。
 - [x] 严格解耦登录与业务拉取：`accounts_switch_session` 与 `accounts_get_session` 仅处理会话与加密 Token 存储；仅在用户或独立调度调用 `sync_run_once` 时执行推拉，且不关闭正在查看的卡片弹窗。
 
@@ -141,6 +143,20 @@
 
 #### 阶段验收标准
 - [ ] 在手机端浏览器访问 `http://<电脑局域网IP>:8787/?mode=mobile` 登录并拍照提交到指定看板列（含子任务拍照），开启桌面端「实时推送」后数秒内收到更新并显示缩略图，点开灯箱正常懒加载原图。
+
+---
+
+### Phase 5：项目级本机附件目录与 PDF / Excel 预览（🚧 第一版已实现，待实机验收）
+
+> **目标设计**：按稳定 `projectId` 在 Tauri 桌面端 TODO 数据根目录中建立独立物理目录，将任务附件放入对应项目；实现现有卡片附件目录迁移，并在 TODO 详情中提供 PDF 和 Excel 只读预览。
+
+- [x] 项目记录、卡片项目归属和目录 ID 的持久化边界明确，创建项目时建立本机项目目录。
+- [x] 附件添加、删除、打开、远端缓存、受控读取、同步上传接入项目级路径解析。
+- [x] 旧 `attachments/<card_id>/` 数据支持迁移和回退读取。
+- [x] 任务状态列变更不移动文件；项目归属变更会移动卡片和子任务附件。
+- [ ] PDF 内嵌预览和 XLS/XLSX 工作表只读预览完成不同 Windows WebView2 版本的实机验收。
+
+具体数据布局、迁移步骤和验收条件见[TODO 项目物理文件夹与附件预览设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)。
 
 ---
 

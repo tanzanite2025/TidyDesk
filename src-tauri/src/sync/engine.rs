@@ -5,9 +5,10 @@ use super::outbox::{
 };
 use crate::accounts::credentials::load_account_token;
 use crate::accounts::session::load_session;
+use crate::todos::store::read_todo_index_unlocked;
 use crate::todos::{
     apply_synced_card_comments, apply_synced_todo_changes, build_desktop_comment_notification,
-    card_attachments_dir, emit_unread_comment_summary, find_remote_attachment_blob,
+    emit_unread_comment_summary, ensure_project_card_attachments_dir, find_remote_attachment_blob,
     MissingThumbTarget,
 };
 use serde_json::{json, Value};
@@ -36,6 +37,18 @@ struct AttachmentSyncOutcome {
     uploaded_blobs: HashMap<String, (String, String)>,
     poison_ack_keys: Vec<(OutboxEntityKind, String, String)>,
     deferred_attachment_ids: HashSet<String>,
+}
+
+fn project_id_for_card(app: &AppHandle, card_id: &str) -> Option<String> {
+    read_todo_index_unlocked(app)
+        .ok()?
+        .get("cards")?
+        .as_array()?
+        .iter()
+        .find(|card| card["id"].as_str() == Some(card_id))?
+        .get("projectId")?
+        .as_str()
+        .map(str::to_string)
 }
 
 fn read_local_blob_classified(path: &Path, label: &str) -> Result<Vec<u8>, SyncUploadError> {
@@ -154,7 +167,12 @@ async fn upload_single_attachment_entry(
                 SyncUploadError::Transient(format!("服务端未返回文件附件 {att_id} 的上传地址"))
             })?;
         if !presigned.deduplicated {
-            let dir = card_attachments_dir(app, card_id).map_err(SyncUploadError::Transient)?;
+            let dir = ensure_project_card_attachments_dir(
+                app,
+                project_id_for_card(app, card_id).as_deref(),
+                card_id,
+            )
+            .map_err(SyncUploadError::Transient)?;
             let local_path = dir.join(file_name);
             let file_bytes = read_local_blob_classified(&local_path, "本地文件附件")?;
             client
@@ -168,7 +186,12 @@ async fn upload_single_attachment_entry(
     let thumb_name = entry.payload["thumbFileName"].as_str().unwrap_or("");
     let presigned = client.presign_media(sha256, mime_type).await?;
     if !presigned.deduplicated {
-        let dir = card_attachments_dir(app, card_id).map_err(SyncUploadError::Transient)?;
+        let dir = ensure_project_card_attachments_dir(
+            app,
+            project_id_for_card(app, card_id).as_deref(),
+            card_id,
+        )
+        .map_err(SyncUploadError::Transient)?;
         if !thumb_name.is_empty() {
             let thumb_path = dir.join(thumb_name);
             if thumb_path.is_file() {
@@ -248,7 +271,11 @@ async fn prefetch_missing_thumbnails(
         else {
             continue;
         };
-        let Ok(dir) = card_attachments_dir(app, &target.card_id) else {
+        let Ok(dir) = ensure_project_card_attachments_dir(
+            app,
+            project_id_for_card(app, &target.card_id).as_deref(),
+            &target.card_id,
+        ) else {
             continue;
         };
         let dest = dir.join(&target.thumb_file_name);

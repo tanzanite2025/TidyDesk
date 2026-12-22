@@ -2,9 +2,10 @@
 
 > **文档角色**：本文档负责沉淀 TODO 模块的 **端到端数据链路规范、现存跨端同步断层、桌面与移动端统一架构蓝图**。
 > - 阶段进度勾选与里程碑排期见施工总表：[TODO 富媒体与多账号协同演进路线图](./TODO_MEDIA_AND_COLLAB_ROADMAP.md)
+> - 项目级本机附件目录与 PDF / Excel 预览设计见：[TODO 项目物理文件夹与附件预览设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)
 > - 文档目录总入口见：[TidyDesk 文档中心](../README.md)
 >
-> **最后更新**：2026-11-23（Phase 2.5 同步前置与跨平台哈希落地，`47/47` Rust 单元测试通过）
+> **最后核对**：2026-12-22（补充当前通用文件附件行为与项目目录设计入口）
 
 ---
 
@@ -36,7 +37,8 @@ flowchart LR
 
 ### 当前已闭环的关键能力
 - **摘要与详情隔离投影**：[store.rs](../../src-tauri/src/todos/store.rs) 通过 `enrich_card_summary_view` 向看板列表仅下发 `summaryText`、封面置顶的 `previewAttachments`（最多 2 项）、`extraAttachmentCount`、`subtaskTotal/Completed` 与 `revision`；详情窗通过 `todos_get_card_detail` 按需水合全量 Markdown 正文、`subtasks[]` 与 `attachments[]`。
-- **主任务与子任务统一媒体管线**：[attachment_commands.rs](../../src-tauri/src/todos/attachment_commands.rs) 的 `resolve_attachment_list_mut(card, subtask_id)` 让上传、选图、删除、焦点/裁剪模式调整、摄像头拍照、框选截屏与 `Ctrl+V` 粘贴共用同一条存储与 `Outbox` 链路；删子任务或删卡时同步清理磁盘孤儿图片并修正失效封面引用。
+- **主任务与子任务统一附件归属**：[attachment_commands.rs](../../src-tauri/src/todos/attachment_commands.rs) 的 `resolve_attachment_list_mut(card, subtask_id)` 统一主卡和子任务的图片与文件附件列表；附件增删进入 `Outbox` 链路，图片另支持焦点/裁剪设置、摄像头拍照、框选截屏与 `Ctrl+V` 粘贴。删子任务或删卡时清理其磁盘附件，并修正失效封面引用。
+- **通用文件附件现状**：PDF、Office、文本、CSV、JSON、YAML 与 ZIP/7Z 文件保存在 `attachments/projects/<projectId>/cards/<cardId>/attachments/`，详情窗附件区域支持拖入和选择。PDF 和 XLS/XLSX 已接入 TidyDesk 内只读预览，文件列表仍可调用 Windows 系统默认程序。读取 TODO 状态时会统一迁移旧 `attachments/<cardId>/`，资产读取保留旧目录回退，项目目录和预览设计见[项目附件设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)。
 - **多维交互与硬件边界防护**：包含新建草稿误触确认、外部拖图防 WebView 劫持、子任务并发串行队列与“新建子任务后立即可拍/截屏”顺序保障、窗体隐藏自动释放摄像头视频流、截屏异常强制恢复 TODO 窗口及前端 `> 20 MB` / `.svg` 前置拦截。
 - **多账号工作区隔离**：[accounts/session.rs](../../src-tauri/src/accounts/session.rs) 与 [accounts/commands.rs](../../src-tauri/src/accounts/commands.rs) 隔离纯本地目录与 `accounts/<user_id>/`，切号时清除缓存、`asset_protocol.rs` 返回 `no-store` 防止跨账号污染。
 

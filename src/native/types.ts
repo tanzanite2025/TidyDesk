@@ -81,6 +81,7 @@ export interface NativeTodosClient {
   deleteCard: (cardId: string) => Promise<TodoState>;
   moveCard: (payload: MoveTodoCardInput) => Promise<TodoState>;
   getCardDetail: (cardId: string) => Promise<TodoCard>;
+  ensureProjectDirectory?: (projectId: string) => Promise<void>;
   addAttachmentBytes: (payload: AddTodoAttachmentBytesInput) => Promise<TodoState>;
   pickAndAddAttachment: (cardId: string, subtaskId?: string | null) => Promise<PickTodoAttachmentResult>;
   pickAndAddFileAttachment?: (

@@ -67,6 +67,144 @@ pub fn todo_attachments_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::accounts::account_todos_root(app)?.join("attachments"))
 }
 
+fn sanitize_path_segment(raw: &str, label: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        return Err(format!("Invalid todo {label} identifier"));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub(crate) fn project_card_attachments_dir(
+    app: &AppHandle,
+    project_id: Option<&str>,
+    card_id: &str,
+) -> Result<PathBuf, String> {
+    let root = todo_attachments_root(app)?;
+    let project_segment = project_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("unassigned");
+    let project_segment = sanitize_path_segment(project_segment, "project")?;
+    let card_segment = sanitize_path_segment(card_id, "card")?;
+    let dir = root
+        .join("projects")
+        .join(project_segment)
+        .join("cards")
+        .join(card_segment)
+        .join("attachments");
+    if !crate::is_path_inside(&dir, &root) {
+        return Err("Unsafe todo project attachment directory".to_string());
+    }
+    Ok(dir)
+}
+
+pub(crate) fn project_attachments_directory(
+    app: &AppHandle,
+    project_id: Option<&str>,
+) -> Result<PathBuf, String> {
+    let root = todo_attachments_root(app)?;
+    let project_segment = project_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("unassigned");
+    let project_segment = sanitize_path_segment(project_segment, "project")?;
+    let dir = root.join("projects").join(project_segment);
+    if !crate::is_path_inside(&dir, &root) {
+        return Err("Unsafe todo project directory".to_string());
+    }
+    Ok(dir)
+}
+
+fn legacy_card_attachments_dir(app: &AppHandle, card_id: &str) -> Result<PathBuf, String> {
+    let root = todo_attachments_root(app)?;
+    let card_segment = sanitize_path_segment(card_id, "card")?;
+    Ok(root.join(card_segment))
+}
+
+pub(crate) fn migrate_legacy_project_card_attachments_dir(
+    app: &AppHandle,
+    project_id: Option<&str>,
+    card_id: &str,
+) -> Result<(), String> {
+    let legacy = legacy_card_attachments_dir(app, card_id)?;
+    if legacy.is_dir() {
+        ensure_project_card_attachments_dir(app, project_id, card_id)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_project_card_attachments_dir(
+    app: &AppHandle,
+    project_id: Option<&str>,
+    card_id: &str,
+) -> Result<PathBuf, String> {
+    let target = project_card_attachments_dir(app, project_id, card_id)?;
+    if target.is_dir() {
+        return Ok(target);
+    }
+    let legacy = legacy_card_attachments_dir(app, card_id)?;
+    if legacy.is_dir() {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("failed to create project attachment directory: {err}"))?;
+        }
+        fs::rename(&legacy, &target)
+            .map_err(|err| format!("failed to migrate legacy card attachments: {err}"))?;
+        return Ok(target);
+    }
+    fs::create_dir_all(&target)
+        .map_err(|err| format!("failed to create project attachment directory: {err}"))?;
+    Ok(target)
+}
+
+pub(crate) fn move_project_card_attachments(
+    app: &AppHandle,
+    card_id: &str,
+    old_project_id: Option<&str>,
+    new_project_id: Option<&str>,
+) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let old_dir = project_card_attachments_dir(app, old_project_id, card_id)?;
+    let legacy_dir = legacy_card_attachments_dir(app, card_id)?;
+    let source = if old_dir.is_dir() {
+        old_dir
+    } else if legacy_dir.is_dir() {
+        legacy_dir
+    } else {
+        return Ok(None);
+    };
+    let target = project_card_attachments_dir(app, new_project_id, card_id)?;
+    if source == target {
+        return Ok(None);
+    }
+    if target.exists() {
+        return Err("目标项目已存在该 TODO 的附件目录".to_string());
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!("failed to create target project attachment directory: {err}")
+        })?;
+    }
+    fs::rename(&source, &target)
+        .map_err(|err| format!("failed to move todo attachments between projects: {err}"))?;
+    Ok(Some((source, target)))
+}
+
+pub(crate) fn rollback_project_card_attachment_move(moved: Option<&(PathBuf, PathBuf)>) {
+    if let Some((source, target)) = moved {
+        if target.is_dir() {
+            if let Some(parent) = source.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::rename(target, source);
+        }
+    }
+}
+
 pub(super) fn sanitize_card_id_segment(card_id: &str) -> Result<String, String> {
     let trimmed = card_id.trim();
     if trimmed.is_empty()
@@ -77,16 +215,6 @@ pub(super) fn sanitize_card_id_segment(card_id: &str) -> Result<String, String> 
         return Err("Invalid todo card identifier".to_string());
     }
     Ok(trimmed.to_string())
-}
-
-pub(crate) fn card_attachments_dir(app: &AppHandle, card_id: &str) -> Result<PathBuf, String> {
-    let root = todo_attachments_root(app)?;
-    let safe_id = sanitize_card_id_segment(card_id)?;
-    let dir = root.join(safe_id);
-    if !crate::is_path_inside(&dir, &root) {
-        return Err("Unsafe todo attachment directory".to_string());
-    }
-    Ok(dir)
 }
 
 const SHA256_INITIAL_STATE: [u32; 8] = [
@@ -356,10 +484,11 @@ struct PreparedImagePair {
 pub(super) fn save_image_attachment(
     app: &AppHandle,
     card_id: &str,
+    project_id: Option<&str>,
     original_name: &str,
     bytes: &[u8],
 ) -> Result<Value, String> {
-    let dir = card_attachments_dir(app, card_id)?;
+    let dir = ensure_project_card_attachments_dir(app, project_id, card_id)?;
     save_image_attachment_to_dir(&dir, original_name, bytes)
 }
 
@@ -414,10 +543,11 @@ fn save_image_attachment_to_dir(
 pub(super) fn save_file_attachment(
     app: &AppHandle,
     card_id: &str,
+    project_id: Option<&str>,
     original_name: &str,
     bytes: &[u8],
 ) -> Result<Value, String> {
-    let dir = card_attachments_dir(app, card_id)?;
+    let dir = ensure_project_card_attachments_dir(app, project_id, card_id)?;
     save_file_attachment_to_dir(&dir, original_name, bytes)
 }
 
@@ -462,26 +592,37 @@ fn save_file_attachment_to_dir(
     }))
 }
 
-pub(super) fn attachment_asset_url(card_id: &str, file_name: &str) -> String {
-    crate::asset_protocol::asset_url(&format!("todos/{card_id}/{file_name}"))
+pub(super) fn attachment_asset_url(
+    project_id: Option<&str>,
+    card_id: &str,
+    file_name: &str,
+) -> String {
+    let project = project_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("unassigned");
+    crate::asset_protocol::asset_url(&format!("todos/project/{project}/{card_id}/{file_name}"))
 }
 
-pub(super) fn enrich_attachment_view(card_id: &str, attachment: &Value) -> Value {
+pub(super) fn enrich_attachment_view(
+    project_id: Option<&str>,
+    card_id: &str,
+    attachment: &Value,
+) -> Value {
     let mut view = attachment.clone();
     if view["syncState"].as_str().is_none() {
         view["syncState"] = json!("local");
     }
+    if let Some(file_name) = attachment["fileName"].as_str() {
+        view["assetUrl"] = json!(attachment_asset_url(project_id, card_id, file_name));
+    }
     if view["kind"].as_str() == Some("file") {
         return view;
     }
-
-    if let Some(file_name) = attachment["fileName"].as_str() {
-        view["assetUrl"] = json!(attachment_asset_url(card_id, file_name));
-    }
     if let Some(thumb_name) = attachment["thumbFileName"].as_str() {
-        view["thumbUrl"] = json!(attachment_asset_url(card_id, thumb_name));
+        view["thumbUrl"] = json!(attachment_asset_url(project_id, card_id, thumb_name));
     } else if let Some(file_name) = attachment["fileName"].as_str() {
-        view["thumbUrl"] = json!(attachment_asset_url(card_id, file_name));
+        view["thumbUrl"] = json!(attachment_asset_url(project_id, card_id, file_name));
     }
 
     let w = view["width"].as_u64().unwrap_or(0) as u32;
@@ -512,9 +653,10 @@ pub(super) fn enrich_attachment_view(card_id: &str, attachment: &Value) -> Value
 pub(super) fn remove_attachment_files(
     app: &AppHandle,
     card_id: &str,
+    project_id: Option<&str>,
     attachment: &Value,
 ) -> Result<(), String> {
-    let dir = card_attachments_dir(app, card_id)?;
+    let dir = ensure_project_card_attachments_dir(app, project_id, card_id)?;
     for key in ["fileName", "thumbFileName"] {
         if let Some(name) = attachment[key].as_str().filter(|v| !v.is_empty()) {
             let path = dir.join(name);
@@ -535,8 +677,9 @@ pub(super) fn remove_attachment_files(
 pub(super) fn stage_card_attachments_delete(
     app: &AppHandle,
     card_id: &str,
+    project_id: Option<&str>,
 ) -> Result<Option<(PathBuf, PathBuf)>, String> {
-    let dir = card_attachments_dir(app, card_id)?;
+    let dir = ensure_project_card_attachments_dir(app, project_id, card_id)?;
     match fs::metadata(&dir) {
         Ok(meta) if meta.is_dir() => {
             let suffix = sanitize_card_id_segment(card_id)?;

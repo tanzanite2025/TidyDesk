@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useTodos } from '../../context/TodoContext';
 import type {
+  TodoAttachment,
   TodoAttachmentFocalPoint,
   TodoAttachmentPreviewMode,
   TodoCard,
@@ -63,6 +64,7 @@ import {
   isImageFile
 } from './mediaUtils';
 import { TodoAttachmentsSection } from './TodoAttachmentsSection';
+import { TodoDocumentPreviewModal } from './TodoDocumentPreviewModal';
 import { TodoCameraModal } from './TodoCameraModal';
 import { clearCommentDraftCache, TodoCommentsSection } from './TodoCommentsSection';
 import { TodoDueDatePopover } from './TodoDueDatePopover';
@@ -260,6 +262,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   const [modalNotice, setModalNotice] = useState<string | null>(null);
   const [cameraTarget, setCameraTarget] = useState<{ subtaskId: string | null } | null>(null);
   const [activeMediaSubtaskId, setActiveMediaSubtaskId] = useState<string | null>(null);
+  const [documentPreviewAttachment, setDocumentPreviewAttachment] =
+    useState<TodoAttachment | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const importTextInputRef = useRef<HTMLInputElement | null>(null);
@@ -1690,6 +1694,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                   void runMediaAction(async cardId => {
                     await pickAndAddFileAttachment(cardId, subtaskId);
                   }),
+                onPreviewFile: (_subtaskId, att) => setDocumentPreviewAttachment(att),
                 onOpenOrDownloadFile: async (subtaskId, att) => {
                   if (activeCard) {
                     await openOrDownloadAttachment(activeCard.id, att.id, subtaskId);
@@ -1734,6 +1739,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                   await pickAndAddFileAttachment(cardId, null);
                 })
               }
+              onPreviewFile={att => setDocumentPreviewAttachment(att)}
               onOpenOrDownloadFile={async att => {
                 if (activeCard) {
                   await openOrDownloadAttachment(activeCard.id, att.id, null);
@@ -1806,6 +1812,13 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
             })
           }
           onClose={() => setCameraTarget(null)}
+        />
+      )}
+
+      {documentPreviewAttachment && (
+        <TodoDocumentPreviewModal
+          attachment={documentPreviewAttachment}
+          onClose={() => setDocumentPreviewAttachment(null)}
         />
       )}
     </div>

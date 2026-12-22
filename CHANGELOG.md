@@ -5,9 +5,10 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [0.0.32] - 2026-12-22
 
-### ✨ 新增与演进（Phase 1 ~ Phase 4）
+### ✨ 新增与演进（Phase 1 ~ Phase 5）
+- **TODO 项目级附件目录与文档预览（Phase 5 第一版）**：项目创建时建立本机物理目录，附件按 `projectId/cardId` 隔离存储，旧卡片附件目录支持兼容迁移；任务详情新增 PDF 内嵌预览与 XLS/XLSX 只读工作表预览，同时保留系统默认程序打开入口。
 - **TODO 看板富媒体与拍照附件（Phase 1 & 多维边界加固）**：
   - **三层非破坏性图片管线与跨平台纯 Rust SHA-256**：原图母版无损保留并采用纯 Rust FIPS 180-4 算法计算 SHA-256 指纹（移除对 Win32 `BCrypt` 的依赖），Rust 解码端读取标准 EXIF 朝向并设解码像素上限，生成 `480px` 缩略图、默认竖图偏上 `focalPoint` 与独立全屏灯箱 `TodoLightboxModal`。
   - **结构化子任务系统与统一多媒体归属模型**：主卡与子任务共用 `cardId + optional subtaskId` 归属抽象与相机/截屏/拖拽/`Ctrl+V` 贴图流水线，并落地新建防误关、拖图/外链防跳转、子任务串行保存排队、窗体隐藏自动停相机与截屏异常强制恢窗等多维防呆机制。

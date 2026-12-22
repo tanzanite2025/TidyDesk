@@ -9,6 +9,7 @@ pub(crate) enum AssetRoute {
     IconPng(String),
     StickerPng(String),
     TodoAttachment {
+        project_id: Option<String>,
         card_id: String,
         file_name: String,
         content_type: &'static str,
@@ -67,10 +68,13 @@ pub(crate) fn parse_asset_route(raw_path: &str) -> Option<AssetRoute> {
     }
 
     if let Some(rest) = trimmed.strip_prefix("todos/") {
-        let mut parts = rest.split('/');
-        let (Some(card_id), Some(file_name), None) = (parts.next(), parts.next(), parts.next())
-        else {
-            return None;
+        let parts: Vec<&str> = rest.split('/').collect();
+        let (project_id, card_id, file_name) = match parts.as_slice() {
+            [card_id, file_name] => (None, *card_id, *file_name),
+            ["project", project_id, card_id, file_name] => {
+                (Some(*project_id), *card_id, *file_name)
+            }
+            _ => return None,
         };
         let valid_card_id = !card_id.is_empty()
             && card_id
@@ -78,6 +82,15 @@ pub(crate) fn parse_asset_route(raw_path: &str) -> Option<AssetRoute> {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
         if !valid_card_id {
             return None;
+        }
+        if let Some(project_id) = project_id {
+            let valid_project_id = !project_id.is_empty()
+                && project_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if !valid_project_id {
+                return None;
+            }
         }
         let valid_file_name = !file_name.is_empty()
             && !file_name.starts_with('.')
@@ -94,10 +107,21 @@ pub(crate) fn parse_asset_route(raw_path: &str) -> Option<AssetRoute> {
             "image/jpeg"
         } else if lower.ends_with(".webp") {
             "image/webp"
+        } else if lower.ends_with(".pdf") {
+            "application/pdf"
+        } else if lower.ends_with(".xls") {
+            "application/vnd.ms-excel"
+        } else if lower.ends_with(".xlsx") {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        } else if lower.ends_with(".csv") {
+            "text/csv"
+        } else if lower.ends_with(".txt") || lower.ends_with(".md") {
+            "text/plain; charset=utf-8"
         } else {
             return None;
         };
         return Some(AssetRoute::TodoAttachment {
+            project_id: project_id.map(str::to_string),
             card_id: card_id.to_string(),
             file_name: file_name.to_string(),
             content_type,
@@ -180,15 +204,29 @@ pub fn handle_asset_request(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>
             }
         }
         AssetRoute::TodoAttachment {
+            project_id,
             card_id,
             file_name,
             content_type,
         } => {
-            let Ok(attachments_dir) = crate::todos::todo_attachments_root(app) else {
+            let path = if let Some(project_id) = project_id.as_deref() {
+                crate::todos::project_card_attachments_dir(app, Some(project_id), &card_id)
+                    .ok()
+                    .map(|dir| dir.join(&file_name))
+            } else {
+                crate::todos::todo_attachments_root(app)
+                    .ok()
+                    .map(|root| root.join(&card_id).join(&file_name))
+            };
+            let Some(path) = path else {
                 return text_error(StatusCode::NOT_FOUND, "Todo attachment storage unavailable");
             };
-            let path = attachments_dir.join(&card_id).join(&file_name);
-            match fs::read(path) {
+            let bytes = fs::read(&path).or_else(|_| {
+                crate::todos::todo_attachments_root(app)
+                    .map(|root| fs::read(root.join(&card_id).join(&file_name)))
+                    .unwrap_or_else(|_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)))
+            });
+            match bytes {
                 Ok(bytes) => build_response(StatusCode::OK, content_type, "no-store", bytes),
                 Err(_) => {
                     if let Some(fetched) =
@@ -227,6 +265,7 @@ mod tests {
         assert_eq!(
             parse_asset_route("/todos/card-1_a/att-1.png"),
             Some(AssetRoute::TodoAttachment {
+                project_id: None,
                 card_id: "card-1_a".to_string(),
                 file_name: "att-1.png".to_string(),
                 content_type: "image/png",
@@ -235,9 +274,28 @@ mod tests {
         assert_eq!(
             parse_asset_route("/todos/card-1_a/photo.webp"),
             Some(AssetRoute::TodoAttachment {
+                project_id: None,
                 card_id: "card-1_a".to_string(),
                 file_name: "photo.webp".to_string(),
                 content_type: "image/webp",
+            })
+        );
+        assert_eq!(
+            parse_asset_route("/todos/project/project-1/card-1_a/report.pdf"),
+            Some(AssetRoute::TodoAttachment {
+                project_id: Some("project-1".to_string()),
+                card_id: "card-1_a".to_string(),
+                file_name: "report.pdf".to_string(),
+                content_type: "application/pdf",
+            })
+        );
+        assert_eq!(
+            parse_asset_route("/todos/project/project-1/card-1_a/table.xlsx"),
+            Some(AssetRoute::TodoAttachment {
+                project_id: Some("project-1".to_string()),
+                card_id: "card-1_a".to_string(),
+                file_name: "table.xlsx".to_string(),
+                content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             })
         );
     }

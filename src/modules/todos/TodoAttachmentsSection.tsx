@@ -26,6 +26,7 @@ import type {
 import {
   TODO_DOCUMENT_FILE_ACCEPT,
   attachmentImageStyle,
+  extractFileExtension,
   formatBytes,
   formatOrientationLabel,
   getFileExtensionBadgeMeta,
@@ -46,6 +47,7 @@ interface TodoAttachmentsSectionProps {
   onStartSnip: () => void;
   onPickImage: () => void;
   onPickFile?: () => void;
+  onPreviewFile?: (attachment: TodoAttachment) => void;
   onOpenOrDownloadFile?: (attachment: TodoAttachment) => void | Promise<void>;
   onUploadFiles: (files: FileList | File[]) => void | Promise<void>;
   onSetCover: (attachmentId: string | null) => void;
@@ -71,6 +73,7 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
   onStartSnip,
   onPickImage,
   onPickFile,
+  onPreviewFile,
   onOpenOrDownloadFile,
   onUploadFiles,
   onSetCover,
@@ -488,6 +491,8 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
               {fileAttachments.map(att => {
                 const badge = getFileExtensionBadgeMeta(att.originalName || att.fileName || '');
                 const isOpening = openingAttachmentId === att.id;
+                const extension = extractFileExtension(att.originalName || att.fileName || '');
+                const canPreview = extension === 'pdf' || extension === 'xls' || extension === 'xlsx';
                 return (
                   <div
                     key={att.id}
@@ -521,6 +526,16 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
+                      {canPreview && onPreviewFile && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewFile(att)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                          title="在 TidyDesk 内只读预览"
+                        >
+                          预览
+                        </button>
+                      )}
                       {onOpenOrDownloadFile && (
                         <button
                           type="button"

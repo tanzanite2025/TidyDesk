@@ -127,6 +127,8 @@ export function createTauriNativeClient(): NativeClient {
       deleteCard: (cardId: string) => invoke<TodoState>('todos_delete_card', { cardId }),
       moveCard: (payload: MoveTodoCardInput) => invoke<TodoState>('todos_move_card', { payload }),
       getCardDetail: (cardId: string) => invoke('todos_get_card_detail', { cardId }),
+      ensureProjectDirectory: (projectId: string) =>
+        invoke<void>('todos_ensure_project_directory', { projectId }),
       addAttachmentBytes: payload => invoke<TodoState>('todos_add_attachment_bytes', { payload }),
       pickAndAddAttachment: (cardId: string, subtaskId?: string | null) =>
         invoke('todos_pick_and_add_attachment', { cardId, subtaskId: subtaskId ?? null }),

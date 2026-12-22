@@ -18,3 +18,4 @@ pub use super::comment_commands::{
 pub use super::draft_commands::{
     todos_delete_card_draft, todos_get_card_draft, todos_upsert_card_draft,
 };
+pub use super::project_commands::todos_ensure_project_directory;

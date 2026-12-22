@@ -1,6 +1,6 @@
 use super::attachments::{
-    card_attachments_dir, remove_attachment_files, save_file_attachment, save_image_attachment,
-    validate_and_resolve_file_extension,
+    ensure_project_card_attachments_dir, remove_attachment_files, save_file_attachment,
+    save_image_attachment, validate_and_resolve_file_extension,
 };
 use super::card_commands::{
     build_card_outbox_payload, emit_todo_counts, emit_todos_updated, make_attachment_outbox_item,
@@ -157,9 +157,17 @@ fn attach_attachment_bytes_to_target_sync(
             let _ = resolve_attachment_list_mut(&mut index["cards"][card_index], Some(sid), None)?;
         }
 
+        let project_id = index["cards"][card_index]["projectId"]
+            .as_str()
+            .map(str::to_string);
+
         let mut attachment = match save_mode {
-            AttachmentSaveMode::Image => save_image_attachment(app, card_id, file_name, bytes)?,
-            AttachmentSaveMode::File => save_file_attachment(app, card_id, file_name, bytes)?,
+            AttachmentSaveMode::Image => {
+                save_image_attachment(app, card_id, project_id.as_deref(), file_name, bytes)?
+            }
+            AttachmentSaveMode::File => {
+                save_file_attachment(app, card_id, project_id.as_deref(), file_name, bytes)?
+            }
         };
         if is_account_sync_active(app) {
             attachment["syncState"] = json!("pending");
@@ -181,7 +189,7 @@ fn attach_attachment_bytes_to_target_sync(
         index["boards"][0]["updatedAt"] = json!(now);
 
         if let Err(err) = update_todo_card_in_db(app, &index, &card_snapshot, None) {
-            let _ = remove_attachment_files(app, card_id, &attachment);
+            let _ = remove_attachment_files(app, card_id, project_id.as_deref(), &attachment);
             return Err(err);
         }
 
@@ -360,7 +368,7 @@ pub async fn todos_open_attachment_file(
         return Err("Missing todo card or attachment id".to_string());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let (file_name, has_remote_key) = with_todo_store_lock(&app, |_| {
+        let (file_name, project_id, has_remote_key) = with_todo_store_lock(&app, |_| {
             let index = read_todo_index_unlocked(&app)?;
             let card_index = find_todo_card_index(&index, &card_id)?;
             let mut card = index["cards"][card_index].clone();
@@ -379,10 +387,11 @@ pub async fn todos_open_attachment_file(
                 .as_str()
                 .map(str::trim)
                 .is_some_and(|v| !v.is_empty());
-            Ok((fname, remote))
+            let project = card["projectId"].as_str().map(str::to_string);
+            Ok((fname, project, remote))
         })?;
 
-        let dir = card_attachments_dir(&app, &card_id)?;
+        let dir = ensure_project_card_attachments_dir(&app, project_id.as_deref(), &card_id)?;
         let path = dir.join(&file_name);
         if !crate::is_path_inside(&path, &dir) {
             return Err("Unsafe todo attachment path".to_string());
@@ -447,7 +456,8 @@ pub async fn todos_delete_attachment(
             let card_snapshot = index["cards"][card_index].clone();
             index["boards"][0]["updatedAt"] = json!(now);
             update_todo_card_in_db(&app, &index, &card_snapshot, None)?;
-            remove_attachment_files(&app, &payload.card_id, &removed_attachment)?;
+            let project_id = card_snapshot["projectId"].as_str();
+            remove_attachment_files(&app, &payload.card_id, project_id, &removed_attachment)?;
             let att_item = make_attachment_outbox_item(
                 &payload.card_id,
                 clean_subtask_id(payload.subtask_id.as_deref()),

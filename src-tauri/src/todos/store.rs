@@ -1,4 +1,8 @@
-use super::attachments::{card_attachments_dir, enrich_attachment_view, todo_attachments_root};
+use super::attachments::{
+    enrich_attachment_view, ensure_project_card_attachments_dir,
+    migrate_legacy_project_card_attachments_dir, project_card_attachments_dir,
+    todo_attachments_root,
+};
 use super::model::{
     create_default_todo_index, is_card_deleted, is_subtask_deleted, normalize_stored_priority,
     normalize_stored_recurrence, normalize_todo_index, summarize_card_text, todo_board_id,
@@ -487,7 +491,32 @@ fn open_todos_db_and_migrate(app: &AppHandle) -> Result<Connection, String> {
 
 pub fn read_todo_index_unlocked(app: &AppHandle) -> Result<Value, String> {
     let mut conn = open_todos_db_and_migrate(app)?;
-    read_todo_index_from_conn(&mut conn)
+    let index = read_todo_index_from_conn(&mut conn)?;
+    migrate_legacy_todo_attachment_directories(app, &index)?;
+    Ok(index)
+}
+
+/// Move legacy `attachments/<card_id>/` directories into the current project
+/// directory as soon as the TODO index is loaded.
+///
+/// This keeps old attachments available before a user opens a specific card,
+/// and makes the migration independent of which attachment happens to be
+/// requested first.
+fn migrate_legacy_todo_attachment_directories(
+    app: &AppHandle,
+    index: &Value,
+) -> Result<(), String> {
+    let Some(cards) = index["cards"].as_array() else {
+        return Ok(());
+    };
+
+    for card in cards {
+        let Some(card_id) = card["id"].as_str().filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        migrate_legacy_project_card_attachments_dir(app, card["projectId"].as_str(), card_id)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn read_due_reminder_candidates_in_conn(
@@ -764,7 +793,7 @@ fn build_card_projection_base(card: &Value, content: &str) -> (Value, Vec<Value>
     let raw_attachments = card["attachments"].as_array().cloned().unwrap_or_default();
     let card_attachments: Vec<Value> = raw_attachments
         .iter()
-        .map(|att| enrich_attachment_view(&card_id, att))
+        .map(|att| enrich_attachment_view(card["projectId"].as_str(), &card_id, att))
         .collect();
 
     let raw_subtasks = card["subtasks"].as_array().cloned().unwrap_or_default();
@@ -781,7 +810,7 @@ fn build_card_projection_base(card: &Value, content: &str) -> (Value, Vec<Value>
             .map(|items| {
                 items
                     .iter()
-                    .map(|att| enrich_attachment_view(&card_id, att))
+                    .map(|att| enrich_attachment_view(card["projectId"].as_str(), &card_id, att))
                     .collect()
             })
             .unwrap_or_default();
@@ -1079,9 +1108,18 @@ fn mark_attachment_slice_synced(
     }
 }
 
-fn cleanup_card_local_assets(app: &AppHandle, store: &TodoStoreState, card_id: &str) {
-    if let Ok(dir) = card_attachments_dir(app, card_id) {
+fn cleanup_card_local_assets(
+    app: &AppHandle,
+    store: &TodoStoreState,
+    card_id: &str,
+    project_id: Option<&str>,
+) {
+    if let Ok(dir) = project_card_attachments_dir(app, project_id, card_id) {
         let _ = fs::remove_dir_all(dir);
+    }
+    if let Ok(root) = todo_attachments_root(app) {
+        let legacy = root.join(card_id);
+        let _ = fs::remove_dir_all(legacy);
     }
     if let Ok(mut cache) = store.content_cache.lock() {
         cache.remove(card_id);
@@ -1155,7 +1193,7 @@ pub(crate) fn apply_synced_todo_changes(
                 }
 
                 if is_card_deleted(&next_card) {
-                    cleanup_card_local_assets(app, store, card_id);
+                    cleanup_card_local_assets(app, store, card_id, next_card["projectId"].as_str());
                     pending_content_updates.push((card_id.to_string(), String::new()));
                 } else {
                     pending_content_updates.push((card_id.to_string(), next_content.clone()));
@@ -1181,7 +1219,7 @@ pub(crate) fn apply_synced_todo_changes(
                         card["subtasks"] = json!([]);
                         card["coverAttachmentId"] = Value::Null;
                     }
-                    cleanup_card_local_assets(app, store, removed_id);
+                    cleanup_card_local_assets(app, store, removed_id, card["projectId"].as_str());
                     pending_content_updates.push((removed_id.clone(), String::new()));
                 }
             }
@@ -1216,7 +1254,9 @@ pub(crate) fn apply_synced_todo_changes(
                 let Some(card_id) = card["id"].as_str() else {
                     continue;
                 };
-                let Ok(dir) = card_attachments_dir(app, card_id) else {
+                let Ok(dir) =
+                    project_card_attachments_dir(app, card["projectId"].as_str(), card_id)
+                else {
                     continue;
                 };
                 let mut check_att = |att: &Value| {
@@ -1271,7 +1311,8 @@ pub(crate) fn find_remote_attachment_blob(
             return Ok(None);
         }
 
-        let target_dir = todo_attachments_root(app)?.join(card_id);
+        let target_dir =
+            ensure_project_card_attachments_dir(app, card["projectId"].as_str(), card_id)?;
         let target_path = target_dir.join(file_name);
         if !crate::is_path_inside(&target_path, &target_dir) {
             return Ok(None);

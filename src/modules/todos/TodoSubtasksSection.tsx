@@ -29,6 +29,7 @@ export interface SubtaskMediaHandlers {
   onStartSnip: (subtaskId: string) => void;
   onPickImage: (subtaskId: string) => void;
   onPickFile?: (subtaskId: string) => void;
+  onPreviewFile?: (subtaskId: string, attachment: TodoAttachment) => void;
   onOpenOrDownloadFile?: (subtaskId: string, attachment: TodoAttachment) => void | Promise<void>;
   onUploadFiles: (subtaskId: string, files: FileList | File[]) => void | Promise<void>;
   onSetCover: (attachmentId: string | null) => void;
@@ -382,6 +383,11 @@ export const TodoSubtasksSection: React.FC<TodoSubtasksSectionProps> = ({
                       onPickFile={
                         mediaHandlers.onPickFile
                           ? () => mediaHandlers.onPickFile?.(item.id)
+                          : undefined
+                      }
+                      onPreviewFile={
+                        mediaHandlers.onPreviewFile
+                          ? att => mediaHandlers.onPreviewFile?.(item.id, att)
                           : undefined
                       }
                       onOpenOrDownloadFile={

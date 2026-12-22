@@ -122,6 +122,15 @@ const TodoPanelInner: React.FC = () => {
     [cards, todoProjectGroups]
   );
 
+  useEffect(() => {
+    if (!nativeClient.todos.ensureProjectDirectory) return;
+    for (const project of visibleTodoProjectGroups) {
+      void nativeClient.todos.ensureProjectDirectory(project.id).catch(error => {
+        setBoardNotice(error instanceof Error ? error.message : '项目物理目录创建失败');
+      });
+    }
+  }, [visibleTodoProjectGroups]);
+
   const selectedProject = visibleTodoProjectGroups.find(
     project => project.id === selectedProjectSelection
   );
@@ -189,6 +198,9 @@ const TodoPanelInner: React.FC = () => {
     setTodoProjectGroups(nextGroups);
     saveTodoProjectGroups(projectGroupScope, nextGroups);
     selectTodoProject(nextProject.id);
+    void nativeClient.todos.ensureProjectDirectory?.(nextProject.id).catch(error => {
+      setBoardNotice(error instanceof Error ? error.message : '项目物理目录创建失败');
+    });
   };
 
   const renameTodoProjectGroup = async (

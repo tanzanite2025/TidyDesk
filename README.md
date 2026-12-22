@@ -141,7 +141,7 @@ npm run server:package         # 打包协同服务端 + 手机 PWA 一体包
 应用本地数据位于 Tauri `app_data_dir()` 下（本地模式与各账号/工作区按作用域物理隔离）：
 
 - `tidydesk-local.db`（以及 `accounts/<userId>/workspaces/<workspaceId>/` 对应工作区数据库）：以 SQLite WAL 存储待办卡片、子任务、附件索引、评论、快捷记录与同步 Outbox。
-- `todos/`（附件原图与缩略图目录）：独立落盘受控读取。
+- `todos/attachments/projects/<project_id>/cards/<card_id>/attachments/`（TODO 项目级附件目录）：图片原图、缩略图与 PDF、Office、文本、表格和压缩包附件按项目隔离落盘，通过受控路径读取。未归属任务使用 `unassigned`，旧卡片目录会兼容迁移。设计与迁移说明见 [TODO 项目物理文件夹与附件预览设计](docs/development/TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)。
 - `sticky-notes.json`：已贴桌面便签的位置、配色与置顶状态。
 - `stickers/`：桌面贴纸图片与状态数据。
 - `backups/`：本地工作区快照根目录（含 `snapshot-*` 手动快照、`pre-update-*` 与 `pre-restore-*` 自动保护快照，受全局 20 份保留策略治理）。
