@@ -43,7 +43,7 @@ describe('todo project group storage', () => {
     );
   });
 
-  it('uses the newest task project name when a locally saved name is stale', () => {
+  it('keeps the saved project name authoritative when task snapshots have older metadata', () => {
     const savedProjects: TodoProjectGroup[] = [
       { id: 'project-1', name: '旧项目名', createdAt: '100' }
     ];
@@ -69,7 +69,7 @@ describe('todo project group storage', () => {
       })
     ];
 
-    expect(mergeTodoProjectGroupsWithCardProjects(savedProjects, cards)[0].name).toBe('新项目名');
+    expect(mergeTodoProjectGroupsWithCardProjects(savedProjects, cards)[0].name).toBe('旧项目名');
   });
 
   it('keeps a recent local rename visible while task name updates are pending', () => {

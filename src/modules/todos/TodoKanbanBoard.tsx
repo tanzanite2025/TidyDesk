@@ -323,16 +323,17 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
                   );
                 })
               )}
+              <button
+                type="button"
+                onClick={() => onCreateCardInColumn(column.id)}
+                aria-label={`在「${column.title}」中新建任务`}
+                title={`在「${column.title}」中新建任务`}
+                className="mt-1 flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-sky-200 bg-sky-50/45 text-[11px] font-semibold text-sky-600 transition-colors hover:border-sky-400 hover:bg-sky-100 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                <Plus size={16} strokeWidth={2.25} />
+                <span>新建任务</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onCreateCardInColumn(column.id)}
-              aria-label={`在「${column.title}」中新建任务`}
-              title={`在「${column.title}」中新建任务`}
-              className="mx-2.5 mb-2.5 flex min-h-11 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 text-slate-400 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              <Plus size={17} strokeWidth={2.25} />
-            </button>
           </section>
         );
       })}

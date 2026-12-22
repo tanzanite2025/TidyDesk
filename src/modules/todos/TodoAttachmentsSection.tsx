@@ -194,7 +194,7 @@ export const TodoAttachmentsSection: React.FC<TodoAttachmentsSectionProps> = ({
                   图片上传与采集区（原图无损保留）
                 </div>
                 <div className="text-[10px] text-slate-500">
-                  支持拖拽图片到此区域、弹窗内直接 Ctrl+V 粘贴，或点击下方采集；自动校正手机竖拍方向
+                  支持拖拽图片到此区域，或在任务描述框直接 Ctrl+V 粘贴；也可点击下方采集，自动校正手机竖拍方向
                 </div>
               </div>
             </div>

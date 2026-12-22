@@ -24,6 +24,7 @@ import type {
   TodoCardComment,
   TodoCommentNotificationPayload,
   TodoCounts,
+  TodoProjectRecord,
   TodoState,
   TodoUnreadCommentSummary,
   UpdateTodoCardInput,
@@ -129,6 +130,12 @@ export function createTauriNativeClient(): NativeClient {
       getCardDetail: (cardId: string) => invoke('todos_get_card_detail', { cardId }),
       ensureProjectDirectory: (projectId: string) =>
         invoke<void>('todos_ensure_project_directory', { projectId }),
+      listProjects: () => invoke<TodoProjectRecord[]>('todos_list_projects'),
+      upsertProject: (project: TodoProjectRecord) =>
+        invoke<TodoProjectRecord>('todos_upsert_project', { project }),
+      importProjects: (projects: TodoProjectRecord[]) =>
+        invoke<TodoProjectRecord[]>('todos_import_projects', { projects }),
+      onProjectsUpdated: callback => onTauriEvent<void>('todos:projects-updated', callback),
       addAttachmentBytes: payload => invoke<TodoState>('todos_add_attachment_bytes', { payload }),
       pickAndAddAttachment: (cardId: string, subtaskId?: string | null) =>
         invoke('todos_pick_and_add_attachment', { cardId, subtaskId: subtaskId ?? null }),

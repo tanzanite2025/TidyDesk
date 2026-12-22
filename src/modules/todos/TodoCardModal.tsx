@@ -73,6 +73,13 @@ import type { TodoProjectGroup } from './todoProjectGroupStorage';
 
 type EditorMode = 'write' | 'preview';
 
+function getNonSvgImageFileFromClipboardData(data: DataTransfer | null): File | null {
+  const imageItem = Array.from(data?.items || []).find(
+    item => item.type.startsWith('image/') && item.type !== 'image/svg+xml'
+  );
+  return imageItem?.getAsFile() ?? null;
+}
+
 const MarkdownToolbar: React.FC<{
   mode: EditorMode;
   onModeChange: (mode: EditorMode) => void;
@@ -1073,16 +1080,17 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     const targetSubtaskId = activeMediaSubtaskId;
     await runMediaAction(cardId => uploadImageFiles(cardId, [blob], targetSubtaskId));
   };
+  const descriptionPasteActionRef = useRef<(blob: File) => Promise<void>>(async () => {});
+  descriptionPasteActionRef.current = async (blob: File) => {
+    await runMediaAction(cardId => uploadImageFiles(cardId, [blob], null));
+  };
 
   // Global modal paste listener so Ctrl+V works even when focus is outside input fields
   useEffect(() => {
     if (cameraTarget) return undefined;
     const onPaste = (event: ClipboardEvent) => {
-      const items = Array.from(event.clipboardData?.items || []);
-      const imageItem = items.find(
-        item => item.type.startsWith('image/') && item.type !== 'image/svg+xml'
-      );
-      const blob = imageItem?.getAsFile();
+      if (event.defaultPrevented || event.target === textareaRef.current) return;
+      const blob = getNonSvgImageFileFromClipboardData(event.clipboardData);
       if (!blob) return;
       event.preventDefault();
       void pasteActionRef.current(blob);
@@ -1205,7 +1213,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
         onDragOver={preventExternalFileDrop}
         onDrop={preventExternalFileDrop}
         onClick={event => event.stopPropagation()}
-        className="flex h-[94dvh] max-h-[920px] w-[96vw] max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:h-[88vh] sm:w-[90vw]"
+        className="flex h-[96dvh] max-h-[980px] w-[98vw] max-w-[1600px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:h-[94vh] sm:w-[96vw]"
       >
         {/* Top Modal Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/75 px-5 py-2.5">
@@ -1653,13 +1661,19 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                     if (mode === 'detail') setIsDirty(true);
                     persistLocalCardDraft(mode === 'detail' ? activeCard?.id ?? null : null, draftRef.current.title, nextContent);
                   }}
+                  onPaste={event => {
+                    const blob = getNonSvgImageFileFromClipboardData(event.clipboardData);
+                    if (!blob) return;
+                    event.preventDefault();
+                    void descriptionPasteActionRef.current(blob);
+                  }}
                   onKeyDown={event => {
                     if (mode === 'detail' && activeCard && event.ctrlKey && event.key === 'Enter') {
                       event.preventDefault();
                       void saveDetailDraft(activeCard.id, title, content);
                     }
                   }}
-                  placeholder="填写任务说明、验收标准或链接（支持弹窗内 Ctrl+V 贴图）..."
+                  placeholder="填写任务说明、验收标准或链接；在此处 Ctrl+V 图片会自动放入右侧图片区..."
                   className="min-h-[140px] max-h-[260px] w-full resize-y bg-white p-3.5 text-[12px] leading-5 text-slate-800 outline-none placeholder:text-slate-400"
                 />
               ) : (

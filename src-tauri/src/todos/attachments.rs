@@ -2,6 +2,7 @@ use super::model::{create_todo_id, safe_todo_title};
 use crate::capture::screen_gdi::encode_rgba_png_fast;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Cursor;
@@ -11,6 +12,22 @@ use tauri::AppHandle;
 pub const MAX_TODO_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
 pub const MAX_TODO_FILE_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 pub const THUMB_MAX_EDGE_PX: u32 = 480;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectCardAttachmentMoveJournal {
+    card_id: String,
+    source_project_id: Option<String>,
+    target_project_id: Option<String>,
+    source_is_legacy: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectCardAttachmentMove {
+    source_dir: PathBuf,
+    target_dir: PathBuf,
+    journal_path: PathBuf,
+}
 
 pub const ALLOWED_TODO_FILE_EXT_MIME: &[(&str, &str)] = &[
     ("pdf", "application/pdf"),
@@ -126,6 +143,149 @@ fn legacy_card_attachments_dir(app: &AppHandle, card_id: &str) -> Result<PathBuf
     Ok(root.join(card_segment))
 }
 
+fn project_card_attachment_move_journal_path(
+    app: &AppHandle,
+    card_id: &str,
+) -> Result<PathBuf, String> {
+    let root = todo_attachments_root(app)?;
+    let card_segment = sanitize_path_segment(card_id, "card")?;
+    let journal_dir = root.join("pending-project-moves");
+    let journal_path = journal_dir.join(format!("{card_segment}.json"));
+    if !crate::is_path_inside(&journal_path, &root) {
+        return Err("Unsafe project attachment move journal path".to_string());
+    }
+    Ok(journal_path)
+}
+
+fn write_project_card_attachment_move_journal(
+    path: &Path,
+    journal: &ProjectCardAttachmentMoveJournal,
+) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Project attachment move journal has no parent directory".to_string())?;
+    fs::create_dir_all(parent)
+        .map_err(|err| format!("failed to create project move journal directory: {err}"))?;
+    let payload = serde_json::to_vec(journal)
+        .map_err(|err| format!("failed to serialize project move journal: {err}"))?;
+    let temporary_path = path.with_extension(format!("tmp.{}", crate::timestamp_string()));
+    fs::write(&temporary_path, payload)
+        .map_err(|err| format!("failed to write project move journal: {err}"))?;
+    fs::rename(&temporary_path, path).map_err(|err| {
+        let _ = fs::remove_file(&temporary_path);
+        format!("failed to finalize project move journal: {err}")
+    })
+}
+
+fn remove_project_card_attachment_move_journal(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("failed to remove project move journal: {err}")),
+    }
+}
+
+fn move_project_card_attachment_directory_if_needed(
+    source_dir: &Path,
+    target_dir: &Path,
+) -> Result<(), String> {
+    let source_exists = source_dir.exists();
+    let target_exists = target_dir.exists();
+    match (source_exists, target_exists) {
+        (true, false) if source_dir.is_dir() => {
+            if let Some(parent) = target_dir.parent() {
+                fs::create_dir_all(parent).map_err(|err| {
+                    format!("failed to recreate project attachment directory: {err}")
+                })?;
+            }
+            fs::rename(source_dir, target_dir)
+                .map_err(|err| format!("failed to recover project attachment directory: {err}"))
+        }
+        (false, true) if target_dir.is_dir() => Ok(()),
+        (true, true) => Err(format!(
+            "both project attachment directories exist during move recovery: {} and {}",
+            source_dir.display(),
+            target_dir.display()
+        )),
+        (false, false) => Err(format!(
+            "both project attachment directories are missing during move recovery: {} and {}",
+            source_dir.display(),
+            target_dir.display()
+        )),
+        _ => Err("project attachment move recovery found a non-directory path".to_string()),
+    }
+}
+
+pub(crate) fn recover_project_card_attachment_moves(
+    app: &AppHandle,
+    index: &Value,
+) -> Result<(), String> {
+    let root = todo_attachments_root(app)?;
+    let journal_dir = root.join("pending-project-moves");
+    if !journal_dir.is_dir() {
+        return Ok(());
+    }
+
+    let entries = fs::read_dir(&journal_dir)
+        .map_err(|err| format!("failed to read project move journals: {err}"))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|err| format!("failed to read project move journal entry: {err}"))?;
+        let journal_path = entry.path();
+        if !entry
+            .file_type()
+            .map_err(|err| format!("failed to inspect project move journal entry: {err}"))?
+            .is_file()
+        {
+            return Err("project move journal directory contains a non-file entry".to_string());
+        }
+        if journal_path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            != Some("json")
+        {
+            remove_project_card_attachment_move_journal(&journal_path)?;
+            continue;
+        }
+        let raw = fs::read(&journal_path)
+            .map_err(|err| format!("failed to read project move journal: {err}"))?;
+        let journal = serde_json::from_slice::<ProjectCardAttachmentMoveJournal>(&raw)
+            .map_err(|err| format!("failed to parse project move journal: {err}"))?;
+        let card_id = sanitize_path_segment(&journal.card_id, "card")?;
+        let card = index["cards"]
+            .as_array()
+            .and_then(|cards| {
+                cards
+                    .iter()
+                    .find(|card| card["id"].as_str() == Some(card_id.as_str()))
+            })
+            .ok_or_else(|| {
+                format!("project move journal references missing TODO card {card_id}")
+            })?;
+        let current_project_id = card["projectId"].as_str();
+        let legacy_source = legacy_card_attachments_dir(app, &card_id)?;
+        let source_dir = if journal.source_is_legacy {
+            legacy_source
+        } else {
+            project_card_attachments_dir(app, journal.source_project_id.as_deref(), &card_id)?
+        };
+        let target_dir =
+            project_card_attachments_dir(app, journal.target_project_id.as_deref(), &card_id)?;
+
+        if current_project_id == journal.target_project_id.as_deref() {
+            move_project_card_attachment_directory_if_needed(&source_dir, &target_dir)?;
+        } else if current_project_id == journal.source_project_id.as_deref() {
+            move_project_card_attachment_directory_if_needed(&target_dir, &source_dir)?;
+        } else {
+            return Err(format!(
+                "project move journal for TODO card {card_id} does not match its saved project"
+            ));
+        }
+        remove_project_card_attachment_move_journal(&journal_path)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn migrate_legacy_project_card_attachments_dir(
     app: &AppHandle,
     project_id: Option<&str>,
@@ -144,10 +304,51 @@ pub(crate) fn ensure_project_card_attachments_dir(
     card_id: &str,
 ) -> Result<PathBuf, String> {
     let target = project_card_attachments_dir(app, project_id, card_id)?;
+    let legacy = legacy_card_attachments_dir(app, card_id)?;
+    if legacy.is_dir() && target.is_dir() {
+        for entry in fs::read_dir(&legacy)
+            .map_err(|err| format!("failed to inspect legacy card attachments: {err}"))?
+        {
+            let entry =
+                entry.map_err(|err| format!("failed to inspect legacy card attachment: {err}"))?;
+            if !entry
+                .file_type()
+                .map_err(|err| format!("failed to inspect legacy card attachment type: {err}"))?
+                .is_file()
+            {
+                return Err(
+                    "legacy card attachment directory contains an unsupported nested entry"
+                        .to_string(),
+                );
+            }
+            let destination = target.join(entry.file_name());
+            if destination.exists() {
+                let source_bytes = fs::read(entry.path())
+                    .map_err(|err| format!("failed to read legacy card attachment: {err}"))?;
+                let destination_bytes = fs::read(&destination)
+                    .map_err(|err| format!("failed to read migrated card attachment: {err}"))?;
+                if source_bytes != destination_bytes {
+                    return Err(format!(
+                        "legacy and project attachment files conflict at {}",
+                        destination.display()
+                    ));
+                }
+                fs::remove_file(entry.path()).map_err(|err| {
+                    format!("failed to remove duplicate legacy attachment: {err}")
+                })?;
+            } else {
+                fs::rename(entry.path(), &destination).map_err(|err| {
+                    format!("failed to resume legacy attachment migration: {err}")
+                })?;
+            }
+        }
+        fs::remove_dir(&legacy)
+            .map_err(|err| format!("failed to finish legacy attachment migration: {err}"))?;
+        return Ok(target);
+    }
     if target.is_dir() {
         return Ok(target);
     }
-    let legacy = legacy_card_attachments_dir(app, card_id)?;
     if legacy.is_dir() {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
@@ -167,13 +368,14 @@ pub(crate) fn move_project_card_attachments(
     card_id: &str,
     old_project_id: Option<&str>,
     new_project_id: Option<&str>,
-) -> Result<Option<(PathBuf, PathBuf)>, String> {
+) -> Result<Option<ProjectCardAttachmentMove>, String> {
     let old_dir = project_card_attachments_dir(app, old_project_id, card_id)?;
     let legacy_dir = legacy_card_attachments_dir(app, card_id)?;
-    let source = if old_dir.is_dir() {
-        old_dir
-    } else if legacy_dir.is_dir() {
+    let source_is_legacy = !old_dir.is_dir() && legacy_dir.is_dir();
+    let source = if source_is_legacy {
         legacy_dir
+    } else if old_dir.is_dir() {
+        old_dir
     } else {
         return Ok(None);
     };
@@ -189,20 +391,53 @@ pub(crate) fn move_project_card_attachments(
             format!("failed to create target project attachment directory: {err}")
         })?;
     }
+    let journal_path = project_card_attachment_move_journal_path(app, card_id)?;
+    let journal = ProjectCardAttachmentMoveJournal {
+        card_id: card_id.to_string(),
+        source_project_id: old_project_id.map(str::to_string),
+        target_project_id: new_project_id.map(str::to_string),
+        source_is_legacy,
+    };
+    write_project_card_attachment_move_journal(&journal_path, &journal)?;
     fs::rename(&source, &target)
         .map_err(|err| format!("failed to move todo attachments between projects: {err}"))?;
-    Ok(Some((source, target)))
+    Ok(Some(ProjectCardAttachmentMove {
+        source_dir: source,
+        target_dir: target,
+        journal_path,
+    }))
 }
 
-pub(crate) fn rollback_project_card_attachment_move(moved: Option<&(PathBuf, PathBuf)>) {
-    if let Some((source, target)) = moved {
-        if target.is_dir() {
-            if let Some(parent) = source.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::rename(target, source);
+pub(crate) fn rollback_project_card_attachment_move(
+    moved: Option<&ProjectCardAttachmentMove>,
+) -> Result<(), String> {
+    if let Some(moved) = moved {
+        move_project_card_attachment_directory_if_needed(&moved.target_dir, &moved.source_dir)?;
+        remove_project_card_attachment_move_journal(&moved.journal_path)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn rollback_project_card_attachment_moves(
+    moved_directories: &[ProjectCardAttachmentMove],
+) -> Result<(), String> {
+    let mut rollback_errors = Vec::new();
+    for moved in moved_directories.iter().rev() {
+        if let Err(err) = rollback_project_card_attachment_move(Some(moved)) {
+            rollback_errors.push(err);
         }
     }
+    if rollback_errors.is_empty() {
+        Ok(())
+    } else {
+        Err(rollback_errors.join("; "))
+    }
+}
+
+pub(crate) fn finish_project_card_attachment_move(
+    moved: &ProjectCardAttachmentMove,
+) -> Result<(), String> {
+    remove_project_card_attachment_move_journal(&moved.journal_path)
 }
 
 pub(super) fn sanitize_card_id_segment(card_id: &str) -> Result<String, String> {

@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 const TODOS_MIGRATION_META_KEY: &str = "migrated_todos";
+const PROJECT_ATTACHMENT_MIGRATION_META_KEY: &str = "migrated_project_attachment_layout_v1";
 
 #[derive(Debug, Default)]
 pub struct TodoStoreState {
@@ -492,16 +493,20 @@ fn open_todos_db_and_migrate(app: &AppHandle) -> Result<Connection, String> {
 pub fn read_todo_index_unlocked(app: &AppHandle) -> Result<Value, String> {
     let mut conn = open_todos_db_and_migrate(app)?;
     let index = read_todo_index_from_conn(&mut conn)?;
-    migrate_legacy_todo_attachment_directories(app, &index)?;
+    super::attachments::recover_project_card_attachment_moves(app, &index)?;
+    if crate::local_db::get_meta_flag(&conn, PROJECT_ATTACHMENT_MIGRATION_META_KEY)?.is_none() {
+        migrate_legacy_todo_attachment_directories(app, &index)?;
+        crate::local_db::set_meta_flag(
+            &conn,
+            PROJECT_ATTACHMENT_MIGRATION_META_KEY,
+            &crate::timestamp_string(),
+        )?;
+    }
     Ok(index)
 }
 
-/// Move legacy `attachments/<card_id>/` directories into the current project
-/// directory as soon as the TODO index is loaded.
-///
-/// This keeps old attachments available before a user opens a specific card,
-/// and makes the migration independent of which attachment happens to be
-/// requested first.
+/// Move legacy `attachments/<card_id>/` directories into project folders once per workspace.
+/// The database marker is written only after the full pass succeeds, so an interrupted pass retries.
 fn migrate_legacy_todo_attachment_directories(
     app: &AppHandle,
     index: &Value,
@@ -582,6 +587,31 @@ pub(crate) fn update_todo_card_in_db(
     update_todo_card_in_conn(&mut conn, index, card, content_update)
 }
 
+pub(crate) fn update_todo_card_and_outbox_in_db(
+    app: &AppHandle,
+    index: &Value,
+    card: &Value,
+    content_update: Option<&str>,
+    outbox_items: &[crate::sync::OutboxBatchItem],
+) -> Result<(), String> {
+    let active_board_id = index["activeBoardId"].as_str().unwrap_or("default-board");
+    let card_id = card["id"]
+        .as_str()
+        .ok_or_else(|| "[CRITICAL] Updated card missing id".to_string())?;
+    crate::sync::outbox::persist_workspace_change_with_outbox(app, outbox_items, |tx| {
+        sync_active_board_in_tx(tx, index)?;
+        upsert_card_row_in_tx(tx, card, active_board_id)?;
+        if let Some(content) = content_update {
+            tx.execute(
+                "UPDATE todo_cards SET content_md = ?2 WHERE id = ?1",
+                params![card_id, content],
+            )
+            .map_err(|err| format!("更新待办正文失败 ({card_id}): {err}"))?;
+        }
+        Ok(())
+    })
+}
+
 fn update_todo_cards_batch_in_conn(
     conn: &mut Connection,
     index: &Value,
@@ -645,6 +675,42 @@ pub(crate) fn update_todo_card_with_spawned_in_db(
     .map_err(|err| format!("写入新周期任务正文失败 ({spawned_id}): {err}"))?;
     tx.commit()
         .map_err(|err| format!("提交重复任务派生事务失败: {err}"))
+}
+
+pub(crate) fn update_todo_card_with_spawned_and_outbox_in_db(
+    app: &AppHandle,
+    index: &Value,
+    updated_card: &Value,
+    updated_content: Option<&str>,
+    spawned_card: &Value,
+    spawned_content: &str,
+    outbox_items: &[crate::sync::OutboxBatchItem],
+) -> Result<(), String> {
+    let active_board_id = index["activeBoardId"].as_str().unwrap_or("default-board");
+    let updated_id = updated_card["id"]
+        .as_str()
+        .ok_or_else(|| "[CRITICAL] Updated card missing id".to_string())?;
+    let spawned_id = spawned_card["id"]
+        .as_str()
+        .ok_or_else(|| "[CRITICAL] Spawned recurring card missing id".to_string())?;
+    crate::sync::outbox::persist_workspace_change_with_outbox(app, outbox_items, |tx| {
+        sync_active_board_in_tx(tx, index)?;
+        upsert_card_row_in_tx(tx, updated_card, active_board_id)?;
+        if let Some(content) = updated_content {
+            tx.execute(
+                "UPDATE todo_cards SET content_md = ?2 WHERE id = ?1",
+                params![updated_id, content],
+            )
+            .map_err(|err| format!("更新待办正文失败 ({updated_id}): {err}"))?;
+        }
+        upsert_card_row_in_tx(tx, spawned_card, active_board_id)?;
+        tx.execute(
+            "UPDATE todo_cards SET content_md = ?2 WHERE id = ?1",
+            params![spawned_id, spawned_content],
+        )
+        .map_err(|err| format!("写入新周期任务正文失败 ({spawned_id}): {err}"))?;
+        Ok(())
+    })
 }
 
 pub(crate) fn delete_todo_card_in_db(
@@ -1145,6 +1211,7 @@ pub(crate) fn apply_synced_todo_changes(
         let existing_contents = read_all_todo_card_contents_unlocked(app)?;
         let mut pending_content_updates: Vec<(String, String)> = Vec::new();
         let mut cache_inserts: Vec<(String, String)> = Vec::new();
+        let mut moved_project_attachment_dirs = Vec::new();
 
         if let Some(cards) = index["cards"].as_array_mut() {
             if !uploaded_blobs.is_empty() {
@@ -1192,6 +1259,38 @@ pub(crate) fn apply_synced_todo_changes(
                     }
                 }
 
+                if !is_card_deleted(&next_card) {
+                    let previous_project_id = local_card
+                        .as_ref()
+                        .and_then(|card| card["projectId"].as_str());
+                    let next_project_id = next_card["projectId"].as_str();
+                    if previous_project_id != next_project_id {
+                        match super::attachments::move_project_card_attachments(
+                            app,
+                            card_id,
+                            previous_project_id,
+                            next_project_id,
+                        ) {
+                            Ok(Some(moved)) => moved_project_attachment_dirs.push(moved),
+                            Ok(None) => {}
+                            Err(err) => {
+                                let rollback_result =
+                                    super::attachments::rollback_project_card_attachment_moves(
+                                        &moved_project_attachment_dirs,
+                                    );
+                                return Err(rollback_result
+                                    .err()
+                                    .map(|rollback_err| {
+                                        format!(
+                                            "{err}; earlier project attachment moves could not all be restored: {rollback_err}"
+                                        )
+                                    })
+                                    .unwrap_or(err));
+                            }
+                        }
+                    }
+                }
+
                 if is_card_deleted(&next_card) {
                     cleanup_card_local_assets(app, store, card_id, next_card["projectId"].as_str());
                     pending_content_updates.push((card_id.to_string(), String::new()));
@@ -1235,7 +1334,23 @@ pub(crate) fn apply_synced_todo_changes(
             .iter()
             .map(|(id, body)| (id.as_str(), body.as_str()))
             .collect();
-        save_todo_index_with_contents_unlocked(app, &index, &content_refs)?;
+        if let Err(err) = save_todo_index_with_contents_unlocked(app, &index, &content_refs) {
+            return match super::attachments::rollback_project_card_attachment_moves(
+                &moved_project_attachment_dirs,
+            ) {
+                Ok(()) => Err(err),
+                Err(rollback_err) => Err(format!(
+                    "{err}; project attachment directory restoration also failed: {rollback_err}"
+                )),
+            };
+        }
+        for moved in &moved_project_attachment_dirs {
+            if let Err(err) = super::attachments::finish_project_card_attachment_move(moved) {
+                eprintln!(
+                    "[TIDYDESK][SYNC] Failed to remove completed project move journal: {err}"
+                );
+            }
+        }
         if !cache_inserts.is_empty() {
             if let Ok(mut cache) = store.content_cache.lock() {
                 for (card_id, body) in cache_inserts {

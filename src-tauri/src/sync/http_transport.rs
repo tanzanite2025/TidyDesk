@@ -39,6 +39,8 @@ pub struct HttpPushResponse {
     #[serde(default)]
     pub merged_cards: Vec<Value>,
     #[serde(default)]
+    pub merged_todo_projects: Vec<Value>,
+    #[serde(default)]
     pub conflicts: Vec<Value>,
 }
 
@@ -58,6 +60,10 @@ pub struct HttpPullResponse {
     pub card_comments: Vec<Value>,
     #[serde(default)]
     pub removed_card_comment_ids: Vec<String>,
+    #[serde(default)]
+    pub todo_projects: Vec<Value>,
+    #[serde(default)]
+    pub removed_todo_project_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -685,6 +691,7 @@ impl HttpSyncClient {
                 next_cursor: String::new(),
                 acked: Vec::new(),
                 merged_cards: Vec::new(),
+                merged_todo_projects: Vec::new(),
                 conflicts: Vec::new(),
             });
         }

@@ -126,6 +126,14 @@ export interface TodoCard {
   updatedAt: string;
 }
 
+export interface TodoProjectRecord {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+}
+
 export interface AccountSessionSnapshot {
   authMode: 'local' | 'account';
   activeUserId: string | null;

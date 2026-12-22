@@ -151,12 +151,22 @@ CREATE TABLE IF NOT EXISTS card_comment_reads (
 "#;
 
 const SCHEMA_VERSION_4: i64 = 4;
+const SCHEMA_VERSION_5: i64 = 5;
 
 const SCHEMA_V4_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS todo_drafts (
   target_key TEXT PRIMARY KEY,
   payload_json TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+"#;
+
+const SCHEMA_V5_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS todo_projects (
+  id TEXT PRIMARY KEY,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  payload_json TEXT NOT NULL
 );
 "#;
 
@@ -268,6 +278,17 @@ pub fn open_workspace_db_at(db_path: &Path) -> Result<Connection, String> {
         ],
     )
     .map_err(|err| format!("记录 Schema Migration v4 失败: {err}"))?;
+    tx.execute_batch(SCHEMA_V5_SQL)
+        .map_err(|err| format!("初始化本地 SQLite Schema v5 失败: {err}"))?;
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![
+            SCHEMA_VERSION_5,
+            "todo_projects_schema",
+            crate::timestamp_string()
+        ],
+    )
+    .map_err(|err| format!("记录 Schema Migration v5 失败: {err}"))?;
     tx.commit()
         .map_err(|err| format!("提交数据库迁移事务失败: {err}"))?;
 

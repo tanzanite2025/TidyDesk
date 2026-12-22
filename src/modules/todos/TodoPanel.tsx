@@ -37,6 +37,7 @@ import {
   mergeTodoProjectGroupsWithCardProjects,
   normalizeTodoProjectGroupName,
   saveTodoProjectGroups,
+  toTodoProjectRecord,
   saveUnassignedTaskGroupName,
   TODO_UNGROUPED_PROJECT_SELECTION,
   type TodoProjectGroup,
@@ -100,27 +101,128 @@ const TodoPanelInner: React.FC = () => {
   }, [preferenceScope]);
 
   useEffect(() => {
+    let disposed = false;
     const savedProjects = loadTodoProjectGroups(projectGroupScope);
-    setTodoProjectGroups(savedProjects);
     setUnassignedTaskGroupName(loadUnassignedTaskGroupName(projectGroupScope));
-    try {
-      const savedSelection = localStorage.getItem(
-        `tidydesk_todo_project_selection_v1:${projectGroupScope}`
-      );
-      setSelectedProjectSelection(
-        savedSelection && savedSelection !== '__all_projects__'
-          ? savedSelection
-          : savedProjects[0]?.id || ''
-      );
-    } catch {
-      setSelectedProjectSelection(savedProjects[0]?.id || '');
-    }
+    const savedSelection = (() => {
+      try {
+        const selection = localStorage.getItem(
+          `tidydesk_todo_project_selection_v1:${projectGroupScope}`
+        );
+        return selection && selection !== '__all_projects__' ? selection : '';
+      } catch {
+        return '';
+      }
+    })();
+
+    const loadProjects = async () => {
+      if (!nativeClient.todos.listProjects) {
+        if (disposed) return;
+        setTodoProjectGroups(savedProjects);
+        setSelectedProjectSelection(savedSelection || savedProjects[0]?.id || '');
+        return;
+      }
+
+      try {
+        let projects = await nativeClient.todos.listProjects();
+        const knownIds = new Set(projects.map(project => project.id));
+        const legacyProjects = savedProjects
+          .filter(project => !knownIds.has(project.id))
+          .map(toTodoProjectRecord);
+        if (legacyProjects.length > 0 && nativeClient.todos.importProjects) {
+          await nativeClient.todos.importProjects(legacyProjects);
+          projects = await nativeClient.todos.listProjects();
+        }
+        if (disposed) return;
+        const nextProjects = projects.map(project => ({
+          id: project.id,
+          name: project.name,
+          createdAt: project.createdAt,
+          updatedAt: project.updatedAt
+        }));
+        setTodoProjectGroups(nextProjects);
+        setSelectedProjectSelection(
+          savedSelection &&
+          (savedSelection === TODO_UNGROUPED_PROJECT_SELECTION ||
+            nextProjects.some(project => project.id === savedSelection))
+            ? savedSelection
+            : nextProjects[0]?.id || TODO_UNGROUPED_PROJECT_SELECTION
+        );
+      } catch (error) {
+        if (disposed) return;
+        setTodoProjectGroups(savedProjects);
+        setSelectedProjectSelection(savedSelection || savedProjects[0]?.id || '');
+        setBoardNotice(error instanceof Error ? error.message : '项目记录读取失败');
+      }
+    };
+    void loadProjects();
+    return () => {
+      disposed = true;
+    };
+  }, [projectGroupScope]);
+
+  useEffect(() => {
+    const refreshProjects = () => {
+      if (!nativeClient.todos.listProjects) return;
+      void nativeClient.todos
+        .listProjects()
+        .then(projects => {
+          setTodoProjectGroups(
+            projects.map(project => ({
+              id: project.id,
+              name: project.name,
+              createdAt: project.createdAt,
+              updatedAt: project.updatedAt
+            }))
+          );
+        })
+        .catch(error => {
+          setBoardNotice(error instanceof Error ? error.message : '项目记录读取失败');
+        });
+    };
+    return nativeClient.todos.onProjectsUpdated?.(refreshProjects);
   }, [projectGroupScope]);
 
   const visibleTodoProjectGroups = useMemo(
     () => mergeTodoProjectGroupsWithCardProjects(todoProjectGroups, cards),
     [cards, todoProjectGroups]
   );
+
+  useEffect(() => {
+    const knownProjectIds = new Set(todoProjectGroups.map(project => project.id));
+    const missingProjects = visibleTodoProjectGroups
+      .filter(project => !knownProjectIds.has(project.id))
+      .map(toTodoProjectRecord);
+    if (missingProjects.length === 0) return;
+    if (!nativeClient.todos.importProjects) {
+      saveTodoProjectGroups(projectGroupScope, visibleTodoProjectGroups);
+      return;
+    }
+
+    let disposed = false;
+    void nativeClient.todos
+      .importProjects(missingProjects)
+      .then(async () => {
+        const projects = await nativeClient.todos.listProjects?.();
+        if (disposed || !projects) return;
+        setTodoProjectGroups(
+          projects.map(project => ({
+            id: project.id,
+            name: project.name,
+            createdAt: project.createdAt,
+            updatedAt: project.updatedAt
+          }))
+        );
+      })
+      .catch(error => {
+        if (!disposed) {
+          setBoardNotice(error instanceof Error ? error.message : '旧项目记录迁移失败');
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [projectGroupScope, todoProjectGroups, visibleTodoProjectGroups]);
 
   useEffect(() => {
     if (!nativeClient.todos.ensureProjectDirectory) return;
@@ -184,23 +286,31 @@ const TodoPanelInner: React.FC = () => {
     }
   }, [board, isLoading, projectGroupScope, selectedProjectSelection, visibleTodoProjectGroups]);
 
-  const createTodoProjectGroup = (rawProjectName: string) => {
+  const createTodoProjectGroup = async (rawProjectName: string) => {
     const projectName = normalizeTodoProjectGroupName(rawProjectName);
     if (!projectName) return;
     const createdAt = String(Date.now());
-    const nextProject = {
+    const draftProject = {
       id: createTodoProjectGroupId(),
       name: projectName,
       createdAt,
       updatedAt: createdAt
     };
-    const nextGroups = [...todoProjectGroups, nextProject];
-    setTodoProjectGroups(nextGroups);
-    saveTodoProjectGroups(projectGroupScope, nextGroups);
-    selectTodoProject(nextProject.id);
-    void nativeClient.todos.ensureProjectDirectory?.(nextProject.id).catch(error => {
-      setBoardNotice(error instanceof Error ? error.message : '项目物理目录创建失败');
-    });
+    try {
+      const nextProject = nativeClient.todos.upsertProject
+        ? await nativeClient.todos.upsertProject(toTodoProjectRecord(draftProject))
+        : draftProject;
+      const nextGroups = [...todoProjectGroups, nextProject];
+      setTodoProjectGroups(nextGroups);
+      if (!nativeClient.todos.upsertProject) {
+        saveTodoProjectGroups(projectGroupScope, nextGroups);
+      }
+      selectTodoProject(nextProject.id);
+      await nativeClient.todos.ensureProjectDirectory?.(nextProject.id);
+      setBoardNotice(null);
+    } catch (error) {
+      setBoardNotice(error instanceof Error ? error.message : '项目创建失败');
+    }
   };
 
   const renameTodoProjectGroup = async (
@@ -221,33 +331,27 @@ const TodoPanelInner: React.FC = () => {
     clearError();
     setBoardNotice(null);
 
-    const cardsToRename = cards.filter(
-      card => card.projectId === projectId && !card.deletedAt && card.projectName !== projectName
+    const updatedAt = String(
+      Math.max(Date.now(), (Number(project.updatedAt || project.createdAt) || 0) + 1)
     );
-    let renamedCardCount = 0;
-    for (const card of cardsToRename) {
-      const saved = await updateCard({ id: card.id, projectName });
-      if (!saved) break;
-      renamedCardCount += 1;
-    }
-
-    const existingProject = todoProjectGroups.find(item => item.id === projectId);
-    const updatedAt = String(Date.now());
-    const nextGroups = existingProject
-      ? todoProjectGroups.map(item =>
-          item.id === projectId ? { ...item, name: projectName, updatedAt } : item
-        )
-      : [...todoProjectGroups, { ...project, name: projectName, updatedAt }];
-    setTodoProjectGroups(nextGroups);
-    saveTodoProjectGroups(projectGroupScope, nextGroups);
-
-    if (renamedCardCount < cardsToRename.length) {
-      const pendingCount = cardsToRename.length - renamedCardCount;
-      setBoardNotice(`项目已改名，还有 ${pendingCount} 项任务名称未能同步，再次保存可重试。`);
+    const updatedProject = { ...project, name: projectName, updatedAt };
+    try {
+      const savedProject = nativeClient.todos.upsertProject
+        ? await nativeClient.todos.upsertProject(toTodoProjectRecord(updatedProject))
+        : updatedProject;
+      const nextGroups = todoProjectGroups.some(item => item.id === projectId)
+        ? todoProjectGroups.map(item => item.id === projectId ? savedProject : item)
+        : [...todoProjectGroups, savedProject];
+      setTodoProjectGroups(nextGroups);
+      if (!nativeClient.todos.upsertProject) {
+        saveTodoProjectGroups(projectGroupScope, nextGroups);
+      }
+      setBoardNotice(null);
+      return true;
+    } catch (error) {
+      setBoardNotice(error instanceof Error ? error.message : '项目改名失败');
       return false;
     }
-
-    return true;
   };
 
   const updateViewPreference = useCallback(

@@ -56,6 +56,7 @@ import type {
   TodoCardComment,
   TodoCommentNotificationPayload,
   TodoCounts,
+  TodoProjectRecord,
   TodoState,
   TodoUnreadCommentSummary,
   UpdateTodoAttachmentMetaInput,
@@ -82,6 +83,10 @@ export interface NativeTodosClient {
   moveCard: (payload: MoveTodoCardInput) => Promise<TodoState>;
   getCardDetail: (cardId: string) => Promise<TodoCard>;
   ensureProjectDirectory?: (projectId: string) => Promise<void>;
+  listProjects?: () => Promise<TodoProjectRecord[]>;
+  upsertProject?: (project: TodoProjectRecord) => Promise<TodoProjectRecord>;
+  importProjects?: (projects: TodoProjectRecord[]) => Promise<TodoProjectRecord[]>;
+  onProjectsUpdated?: (callback: () => void) => (() => void) | undefined;
   addAttachmentBytes: (payload: AddTodoAttachmentBytesInput) => Promise<TodoState>;
   pickAndAddAttachment: (cardId: string, subtaskId?: string | null) => Promise<PickTodoAttachmentResult>;
   pickAndAddFileAttachment?: (

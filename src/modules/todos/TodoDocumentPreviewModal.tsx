@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import type { TodoAttachment } from '../../types/todo';
 
 interface TodoDocumentPreviewModalProps {
@@ -9,6 +8,7 @@ interface TodoDocumentPreviewModalProps {
 }
 
 type PreviewKind = 'pdf' | 'excel' | 'unsupported';
+type SpreadsheetModule = typeof import('xlsx');
 
 function resolveDocumentPreviewKind(fileName: string): PreviewKind {
   const extension = fileName.trim().toLowerCase().split('.').pop() || '';
@@ -34,13 +34,15 @@ export const TodoDocumentPreviewModal: React.FC<TodoDocumentPreviewModalProps> =
     () => resolveDocumentPreviewKind(attachment.originalName || attachment.fileName || ''),
     [attachment.fileName, attachment.originalName]
   );
-  const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
+  const [spreadsheetModule, setSpreadsheetModule] = useState<SpreadsheetModule | null>(null);
+  const [workbook, setWorkbook] = useState<import('xlsx').WorkBook | null>(null);
   const [activeSheetName, setActiveSheetName] = useState('');
   const [isLoading, setIsLoading] = useState(previewKind === 'excel');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (previewKind !== 'excel') {
+      setSpreadsheetModule(null);
       setWorkbook(null);
       setIsLoading(false);
       return undefined;
@@ -52,16 +54,25 @@ export const TodoDocumentPreviewModal: React.FC<TodoDocumentPreviewModalProps> =
     }
 
     const controller = new AbortController();
+    let isActive = true;
     setIsLoading(true);
     setErrorMessage(null);
+    setSpreadsheetModule(null);
     setWorkbook(null);
     void fetch(attachment.assetUrl, { signal: controller.signal })
       .then(response => {
         if (!response.ok) throw new Error(`读取附件失败（${response.status}）`);
         return response.arrayBuffer();
       })
-      .then(bytes => {
-        const parsed = XLSX.read(bytes, { type: 'array', cellDates: true });
+      .then(async bytes => {
+        const loadedSpreadsheetModule = await import('xlsx');
+        if (!isActive || controller.signal.aborted) return;
+        const parsed = loadedSpreadsheetModule.read(bytes, {
+          type: 'array',
+          cellDates: true,
+          sheetRows: 500
+        });
+        setSpreadsheetModule(loadedSpreadsheetModule);
         setWorkbook(parsed);
         setActiveSheetName(parsed.SheetNames[0] || '');
       })
@@ -69,8 +80,13 @@ export const TodoDocumentPreviewModal: React.FC<TodoDocumentPreviewModalProps> =
         if (error instanceof DOMException && error.name === 'AbortError') return;
         setErrorMessage(error instanceof Error ? error.message : 'Excel 文件解析失败');
       })
-      .finally(() => setIsLoading(false));
-    return () => controller.abort();
+      .finally(() => {
+        if (isActive) setIsLoading(false);
+      });
+    return () => {
+      isActive = false;
+      controller.abort();
+    };
   }, [attachment.assetUrl, previewKind]);
 
   useEffect(() => {
@@ -82,14 +98,15 @@ export const TodoDocumentPreviewModal: React.FC<TodoDocumentPreviewModalProps> =
   }, [onClose]);
 
   const activeSheet = workbook?.Sheets[activeSheetName];
-  const rows = activeSheet
-    ? (XLSX.utils.sheet_to_json(activeSheet, {
+  const rows = activeSheet && spreadsheetModule
+    ? (spreadsheetModule.utils.sheet_to_json(activeSheet, {
         header: 1,
         raw: false,
-        defval: ''
+        defval: '',
+        range: 'A1:CB500'
       }) as unknown[][])
     : [];
-  const limitedRows = rows.slice(0, 500).map(row =>
+  const limitedRows = rows.map(row =>
     row.slice(0, 80).map(cell => (isSpreadsheetCellValue(cell) ? String(cell) : ''))
   );
   const maxColumnCount = limitedRows.reduce((max, row) => Math.max(max, row.length), 0);
@@ -109,7 +126,11 @@ export const TodoDocumentPreviewModal: React.FC<TodoDocumentPreviewModalProps> =
               {attachment.originalName}
             </div>
             <div className="mt-0.5 text-[10px] text-slate-500">
-              {previewKind === 'pdf' ? 'PDF 只读预览' : previewKind === 'excel' ? 'Excel 只读预览' : '暂不支持预览'}
+              {previewKind === 'pdf'
+                ? 'PDF 只读预览'
+                : previewKind === 'excel'
+                  ? 'Excel 只读预览 · 每张表最多 500 行、80 列'
+                  : '暂不支持预览'}
             </div>
           </div>
           <button

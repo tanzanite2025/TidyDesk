@@ -9,6 +9,7 @@ mod project_commands;
 pub mod ranking;
 pub mod reminder;
 pub mod store;
+mod todo_project_store;
 
 pub use attachments::todo_attachments_root;
 pub(crate) use attachments::{
@@ -29,6 +30,8 @@ pub(crate) use comment_commands::{
     apply_synced_card_comments, build_desktop_comment_notification, emit_unread_comment_summary,
     import_comments_into_conn, read_all_active_comments_from_conn, TodoCardComment,
 };
+pub(crate) use project_commands::apply_synced_todo_projects;
+pub use project_commands::{todos_import_projects, todos_list_projects, todos_upsert_project};
 pub use reminder::schedule_todo_due_reminders;
 pub(crate) use store::{
     apply_synced_todo_changes, find_remote_attachment_blob, MissingThumbTarget, TodoStoreState,

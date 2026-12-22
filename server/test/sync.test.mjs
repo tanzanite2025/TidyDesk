@@ -68,6 +68,68 @@ test('auth verify and RBAC viewer restrictions are enforced', async () => {
   assert.equal(forbidden.status, 403);
 });
 
+test('todoProject entries persist, pull incrementally, and ignore stale names', async () => {
+  const projectId = `todo-project-${crypto.randomUUID()}`;
+  const updatedAt = String(Date.now() - 5000);
+  const project = {
+    id: projectId,
+    name: '项目同步记录',
+    createdAt: updatedAt,
+    updatedAt
+  };
+
+  const created = await api('/api/v1/sync/push', {
+    userId: 'alice',
+    token: 'tok_alice_123',
+    method: 'POST',
+    body: {
+      workspaceId: 'default',
+      entries: [
+        {
+          entityKind: 'todoProject',
+          entityId: projectId,
+          operation: 'upsert',
+          payload: project
+        }
+      ]
+    }
+  });
+  assert.equal(created.status, 200);
+  assert.deepEqual(created.data.acked.map(entry => entry.entityId), [projectId]);
+
+  const stale = await api('/api/v1/sync/push', {
+    userId: 'alice',
+    token: 'tok_alice_123',
+    method: 'POST',
+    body: {
+      workspaceId: 'default',
+      entries: [
+        {
+          entityKind: 'todoProject',
+          entityId: projectId,
+          operation: 'upsert',
+          payload: {
+            ...project,
+            name: '过期项目名称',
+            updatedAt: String(Number(updatedAt) - 1)
+          }
+        }
+      ]
+    }
+  });
+  assert.equal(stale.status, 200);
+  assert.equal(stale.data.mergedTodoProjects[0]?.name, project.name);
+
+  const pulled = await api('/api/v1/sync/pull?workspaceId=default', {
+    userId: 'alice',
+    token: 'tok_alice_123'
+  });
+  assert.equal(pulled.status, 200);
+  const pulledProject = pulled.data.todoProjects.find(item => item.id === projectId);
+  assert.equal(pulledProject?.name, project.name);
+  assert.equal(pulledProject?.workspaceId, 'default');
+});
+
 test('media presign deduplicates identical sha256 and serves blobs', async () => {
   const origBytes = Buffer.from('fake-png-original-binary');
   const thumbBytes = Buffer.from('fake-png-thumb');

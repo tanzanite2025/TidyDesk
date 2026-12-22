@@ -5,7 +5,7 @@
 > - 项目级本机附件目录与 PDF / Excel 预览设计见：[TODO 项目物理文件夹与附件预览设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)
 > - 文档总入口见：[TidyDesk 文档中心](../README.md)
 >
-> **最后核对**：2026-12-22（校正附件类型、哈希实现与当前打开行为，补充项目级目录设计）
+> **最后核对**：2026-12-22（校正项目目录路径、剪贴板图片归属、Excel 按需加载和看板新建入口）。
 
 ---
 
@@ -17,7 +17,7 @@
    - **纯本机能力**（不上云）：屏幕 GDI 截图与 Win32 分层贴纸（`capture/`、`stickers/`）、系统热键（`hotkeys/`）、桌面便签窗口位置与本地托盘/驻留配置（`sticky_notes/`、`resident.rs`）。
    - **云协同数据域**：待办看板、卡片、检查清单、拍照与图片附件（`todos/`）、快捷便签（`quick_notes.rs`）。
 2. **禁止大图片 Base64 内联存储或 IPC 搬运**
-   - 图片/照片原图与缩略图必须独立落盘到附件目录并通过 `tidydesk-asset://` 协议读取；严禁将 `data:image/...;base64,...` 写入 `boards.json`、`cards/*.md` 或通过列表 JSON 批量传输。
+   - 图片/照片原图与缩略图必须独立落盘到附件目录并通过 `tidydesk-asset://` 协议读取；严禁将 `data:image/...;base64,...` 写入卡片 `metadata_json`、正文 `content_md` 或通过列表 JSON 批量传输。
 3. **详情懒加载与列表缩略图隔离**
    - 看板列表页只加载卡片标题、封面**缩略图** URL、附件数量与状态徽标；原图预览与完整正文/清单在打开卡片详情时按需加载。
 4. **登录与底层模块解耦**
@@ -32,12 +32,12 @@
 | 阶段 | 主题 | 状态 | 目标版本参考 |
 | --- | --- | --- | --- |
 | **Phase 0** | 单机底层架构底座与扩展字段兼容性 | ✅ 已完成 | `v3.5.0` |
-| **Phase 1** | 单机 Trello 式拍照 / 图片附件 TODO 看板（含子任务多媒体与多维边界加固） | 🚧 代码已完成（待实机验收） | 下一发布版本 |
+| **Phase 1** | 单机 Trello 式拍照 / 图片附件 TODO 看板（含子任务多媒体与多维边界加固） | 🚧 代码已完成（待实机验收） | — |
 | **Phase 2** | 多账号本地隔离与协同数据模型补齐 | 🚧 代码已完成（待实机验收） | 联网前置准备 |
 | **Phase 2.5** | 同步前置断层补齐与跨平台内核解耦（详设见[架构指南](./TODO_SYNC_AND_MOBILE_ARCHITECTURE.md)） | ✅ 代码已完成 | 服务端上线前置 |
-| **Phase 3** | 最小可用服务端与离线优先增量同步 | 🚧 代码已完成（待双端联调验收，`50/50` + `3/3` 单测） | 服务端上线 MVP |
-| **Phase 4** | 实时协同推送与桌面 / 移动端协同扩展 | 🚧 代码已完成（待双端真机联调，`52/52` + `4/4` 单测） | 多端实时协同 |
-| **Phase 5** | 项目级本机附件目录与 PDF / Excel 预览 | 🚧 第一版已实现，待实机验收 | 待定 |
+| **Phase 3** | 最小可用服务端与离线优先增量同步 | 🚧 代码已完成，待双端联调验收 | 服务端上线 MVP |
+| **Phase 4** | 实时协同推送与桌面 / 移动端协同扩展 | 🚧 代码已完成，待双端真机联调 | 多端实时协同 |
+| **Phase 5** | 项目级本机附件目录与 PDF / Excel 预览 | 🚧 第一版已实现，待实机验收 | `v0.0.33` |
 
 ---
 
@@ -46,7 +46,7 @@
 ### Phase 0：已就绪底层底座（✅ 已完成，`v3.5.0`）
 
 - [x] **自定义受控资产协议**：落地 `src-tauri/src/asset_protocol.rs` 与 `tidydesk-asset://` 路由白名单，并在 `src-tauri/tauri.conf.json` CSP 放行。
-- [x] **TODO 索引与正文隔离**：`src-tauri/src/todos/store.rs` 将 `boards.json` 与 `cards/<id>.md` 分文件存储，并由 `spawn_blocking` + `atomic_write_text_fast` 串行化写入。
+- [x] **TODO 索引与正文隔离**：桌面 TODO 卡片元数据与正文分别保存在工作区 SQLite `todo_cards.metadata_json` 和 `todo_cards.content_md` 中，由事务写入。
 - [x] **TODO 扩展字段向前兼容**：`src-tauri/src/todos/model.rs` 的 `normalize_todo_index` 改为原位校验，完整保留 `version > 1`、多看板字段与卡片未知扩展字段（已通过单元测试）。
 - [x] **截屏与贴纸解耦**：`capture/` 负责 GDI 截屏与遮罩选区（内存直出背景），`stickers/` 负责 Win32 `WS_EX_LAYERED` 原生贴纸渲染。
 - [x] **工具链与 CI 对齐**：`package.json` 与 `.github/workflows/release.yml` 统一默认 Windows MSVC 工具链与发布产物路径校验。
@@ -58,11 +58,11 @@
 > **核心目标**：支持本地 TODO 图片采集与预览、通用文件附件管理，并保持附件数据与卡片索引分离。
 
 #### 1.1 数据结构与存储布局扩展
-- [x] 在 `src/types/todo.ts` 与 `src-tauri/src/todos/model.rs` 扩展卡片与附件模型（保持与 `boards.json` 既有字段及扩展字段兼容）：
+- [x] 在 `src/types/todo.ts` 与 `src-tauri/src/todos/model.rs` 扩展卡片与附件模型（保持与卡片元数据 JSON 既有字段及扩展字段兼容）：
   - `attachments`: `Array<{ id, kind: 'image' | 'video' | 'file', originalName, fileName, thumbFileName?, width, height, aspectRatio?, orientation?, exifOrientation?, focalPoint?, previewMode?, sha256, syncState, sizeBytes, mimeType, createdAt }>`（当前已落地 `image` 与通用文件 `file`，`video` 仅保留类型）
   - `coverAttachmentId`: `string | null`（看板列表封面图引用）
   - `subtasks`: `Array<{ id, title, completed, position, attachments, attachmentCount, createdAt, updatedAt }>`（独立结构化子任务清单，附件通过统一 `cardId + optional subtaskId` 归属；主卡和子任务共用文件添加与删除流程；图片支持相机、截屏和灯箱；删子任务会清理其附件并修正悬空封面）
-- [x] 在 `src-tauri/src/todos/attachments.rs` 建立项目级卡片附件目录：`<account_todos_root>/attachments/projects/<project_id>/cards/<card_id>/attachments/`。图片保留原图并生成最大边为 `480px` 的缩略图；通用文件保存原始文件。SHA-256 由纯 Rust 实现计算。
+- [x] 在 `src-tauri/src/todos/attachments.rs` 保存图片原图和最大边为 `480px` 的缩略图，通用文件保存原始文件。当前按项目隔离的完整路径见 Phase 5。SHA-256 由纯 Rust 实现计算。
 - [x] 更新卡片删除流程：暂存卡片附件目录、提交删除，再执行物理清理；失败时恢复目录，避免孤儿附件或误删。
 
 #### 1.2 协议扩展与按需加载
@@ -71,14 +71,14 @@
 - [ ] 如后续需要本地音视频附件回放，在 `src-tauri/tauri.conf.json` 的 `media-src` 同步放行 `tidydesk-asset: http://tidydesk-asset.localhost`。
 
 #### 1.3 拍照、截图与本地上传入口
-- [x] **图片与通用文件导入**：支持原生文件选择框和任务详情附件区域拖入图片或常见通用文件；图片支持弹窗 `Ctrl+V` 粘贴并按当前目标归属主卡或子任务，Rust 后端保存文件并为图片生成 `480px` 朝向校正缩略图。PDF、Excel 等文件可在 TidyDesk 内只读预览，也可调用桌面系统默认程序打开。
+- [x] **图片与通用文件导入**：支持原生文件选择框和任务详情附件区域拖入图片或常见通用文件；任务描述输入框粘贴图片时归属主卡，弹窗其他区域的粘贴按当前媒体目标归属主卡或子任务。Rust 后端保存文件并为图片生成 `480px` 朝向校正缩略图。PDF、Excel 等文件可在 TidyDesk 内只读预览，也可调用桌面系统默认程序打开。
 - [x] **截屏直接生成任务图**：复用 `capture/screen_gdi.rs` + `SnipOverlayApp.tsx`（`SnipTarget::TodoCard { card_id, subtask_id }`），完成或取消均可靠恢复 `todos` 窗口并广播 `todos-updated`。
 - [x] **摄像头拍照任务**：前端基于 `<video>` + `getUserMedia` + `<canvas>` 实现 `TodoCameraModal.tsx`（含多摄像头切换、重拍与退出停轨释放，拒权/无设备显式提示，主卡与子任务共用同一弹窗组件）。
 
 #### 1.4 阶段验收标准
 - [ ] 实机桌面验收（`npm run dev`）：在真实 Windows 环境验证 WebView2 摄像头权限、子任务内嵌多媒体拍摄/截图、多图卡片拖拽滚动、防误关/窗体隐藏停流与删卡/删子任务磁盘清理。
 - [x] **多维边界与防误操作加固**：新建草稿防误关确认、拖图偏离/正文中链接防 WebView2 跳转、子任务编辑 `Esc` 防冒泡、同列误拖与快速建卡防重、子任务操作串行队列（消解“新建即拍”竞态）、窗体隐藏自动释放相机流、截屏异常强制恢复 `todos` 窗口、`> 20 MB` / `.svg` 前置拦截及 Rust 解码像素上限保护。
-- [x] 补齐 `asset_protocol`、`todos::attachments`（EXIF/SHA-256/焦点/超限拦截）、`todos::store`（Summary/Detail 分离与子任务附件聚合）与 `todos::model`（UUID/子任务附件合并清理）全套 Rust 单测，`npm run check`、`tsc --noUnusedLocals --noUnusedParameters`、`cargo check --features e2e-tests`、`cargo clippy --all-targets`（TODO/截屏/账号模块零警告）与 `cargo test`（40/40）全量通过。
+- [x] 补齐 `asset_protocol`、`todos::attachments`（EXIF/SHA-256/焦点/超限拦截）、`todos::store`（Summary/Detail 分离与子任务附件聚合）与 `todos::model`（UUID/子任务附件合并清理）测试。历史检查记录不固定测试数量，当前结果以 CI 为准。
 
 ---
 
@@ -91,7 +91,7 @@
 - [x] **并发协同元数据补齐**：
   - 为 `TodoCard` 增加 `revision`（版本修订号）、`updatedBy`、`deletedAt`（开启同步/账号时执行软删除墓碑并清理正文/附件；纯本地模式保持物理清除）；`todo_counts` 与列表视图自动过滤墓碑。
   - 新增 `src-tauri/src/todos/ranking.rs` 实现 base-62 分数排序键（LexoRank / `position`），头尾插与跨列移动均可独立计算局部排序键，同时保留 `cardOrder` 向下兼容。
-- [x] **离线变更发件箱（Outbox）设计**：新增 `src-tauri/src/sync/`（`SyncTransport` trait、`LocalNoopSyncTransport` 空实现、`sync-outbox.json` 按 `(entityKind, entityId)` 合并去重与 `sync_get_status`/`sync_list_outbox`/`sync_clear_outbox`/`sync_run_once` 命令）；仅在账号同步模式激活时挂载入队，纯本地模式零额外磁盘开销。
+- [x] **离线变更发件箱（Outbox）**：`src-tauri/src/sync/` 的 Outbox 持久化于账号和工作区 SQLite，并按 `(entityKind, entityId)` 合并去重。旧 `sync-outbox.json` 由迁移入口导入并归档；仅在账号同步模式激活时入队，纯本地模式直接提交本地事务。
 
 #### 阶段验收标准
 - [ ] 同机切换两个模拟账号后，各自 TODO 数据、附件目录与便签互不可见、互不污染（待实机桌面端验证）。
@@ -99,7 +99,7 @@
 
 ---
 
-### Phase 2.5：同步前置断层补齐与跨平台内核解耦（✅ 代码已落地，`47/47` 单测通过）
+### Phase 2.5：同步前置断层补齐与跨平台内核解耦（✅ 代码已落地）
 
 > **核心目标**：打通接入云端同步服务与移动端复用之前的数据断层，详细技术规约见 [TODO 数据链路与桌面/移动端协同架构指南](./TODO_SYNC_AND_MOBILE_ARCHITECTURE.md)。
 
@@ -146,13 +146,17 @@
 
 ---
 
-### Phase 5：项目级本机附件目录与 PDF / Excel 预览（🚧 第一版已实现，待实机验收）
+### Phase 5：项目级本机附件目录与 PDF / Excel 预览（🚧 桌面实现已接入，待实机验收）
 
 > **目标设计**：按稳定 `projectId` 在 Tauri 桌面端 TODO 数据根目录中建立独立物理目录，将任务附件放入对应项目；实现现有卡片附件目录迁移，并在 TODO 详情中提供 PDF 和 Excel 只读预览。
 
 - [x] 项目记录、卡片项目归属和目录 ID 的持久化边界明确，创建项目时建立本机项目目录。
+- [x] 项目记录使用账号/工作区 SQLite 持久化，并以独立 `todoProject` Outbox 实体同步到服务端；项目数据和 Outbox 事件在同一事务中提交。
 - [x] 附件添加、删除、打开、远端缓存、受控读取、同步上传接入项目级路径解析。
 - [x] 旧 `attachments/<card_id>/` 数据支持迁移和回退读取。
+- [x] 旧附件迁移由数据库标记控制，并可在两边目录同时存在时逐文件恢复。
+- [x] Excel 预览限定每张表前 500 行和前 80 列。
+- [x] Excel 解析库只在打开 XLS/XLSX 预览时动态加载，普通看板启动不加载该库。
 - [x] 任务状态列变更不移动文件；项目归属变更会移动卡片和子任务附件。
 - [ ] PDF 内嵌预览和 XLS/XLSX 工作表只读预览完成不同 Windows WebView2 版本的实机验收。
 
@@ -166,4 +170,4 @@
 
 1. 将本文档与 [TODO 数据链路与桌面/移动端协同架构指南](./TODO_SYNC_AND_MOBILE_ARCHITECTURE.md) 对应 check-list 更新为 `[x]`，并在阶段概览表中更新状态与目标版本。
 2. 同步补充/更新 [CHANGELOG.md](../../CHANGELOG.md)、[README.md](../../README.md)（如涉及新环境变量、部署依赖或数据结构变化）。
-3. 重大改动先在 `task.md` / 实施计划中拆解后再动手编码，所有新增或变更的架构约束需先核对本文档红线及架构规范。
+3. 重大改动先拆解实施步骤，新增或变更的架构约束需先核对本文档红线及架构规范。

@@ -117,7 +117,7 @@ node server/src/cli.mjs enable bob
 - `AccountSessionSnapshot`、`StoredAccountSession`、`StoredAccountSyncProfile`、`SyncStatusSnapshot` 与前端 `SwitchAccountSessionInput` 统一新增 `workspaceId?: string`（默认 `"default"`）。
 - `HttpSyncClient`（[http_transport.rs](../../src-tauri/src/sync/http_transport.rs)）与后台 SSE（[realtime.rs](../../src-tauri/src/sync/realtime.rs)）将原本硬编码的 `"default"` 改为读取会话 `workspaceId`。
 - **桌面端切换工作区防串库守卫**：若用户在同一个账号下切换 `workspaceId`（例如从 `default` 切到 `private:alice`）：
-  - 若当前本地 `sync-outbox.json` 仍有未提交变更，**显式阻断报错**，要求用户先执行一次同步或清空队列，防止把旧工作区的待办变更误推送到新工作区。
+  - 若当前账号工作区 SQLite 的 `sync_outbox` 仍有未提交变更，**显式阻断报错**，要求用户先执行一次同步或清空队列，防止把旧工作区的待办变更误推送到新工作区。
   - 队列清空后切换 `workspaceId`，自动重置 `lastSyncCursor` 并清空当前工作区本地待办索引与内容缓存，由用户手动或实时同步从新工作区干净拉取。
 
 ### 2. 登录体验升级（兼容密码登录与静态 Token）

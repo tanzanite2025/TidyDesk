@@ -1,7 +1,7 @@
 use super::attachments::{
-    finalize_card_attachments_delete, move_project_card_attachments, remove_attachment_files,
-    rollback_card_attachments_delete, rollback_project_card_attachment_move,
-    stage_card_attachments_delete,
+    finalize_card_attachments_delete, finish_project_card_attachment_move,
+    move_project_card_attachments, remove_attachment_files, rollback_card_attachments_delete,
+    rollback_project_card_attachment_move, stage_card_attachments_delete,
 };
 use super::model::{
     advance_due_date_by_recurrence, build_recurring_followup_card, bump_card_revision,
@@ -18,7 +18,8 @@ use super::store::{
     delete_todo_card_in_db, enrich_card_detail_view, insert_todo_card_in_db,
     query_archived_cards_page, read_all_todo_card_contents_unlocked,
     read_todo_card_content_unlocked, read_todo_index_unlocked, todo_state_from_cache_or_disk,
-    todo_state_from_index_unlocked, update_todo_card_in_db, update_todo_card_with_spawned_in_db,
+    todo_state_from_index_unlocked, update_todo_card_and_outbox_in_db, update_todo_card_in_db,
+    update_todo_card_with_spawned_and_outbox_in_db, update_todo_card_with_spawned_in_db,
     update_todo_cards_batch_in_db, with_todo_store_lock, TodoStoreState,
 };
 use crate::accounts::{current_actor_id, is_account_sync_active};
@@ -573,27 +574,6 @@ pub async fn todos_update_card(
                 read_cached_card_content(&app, store, &payload.id)?
             };
 
-            if let Some(ref spawned) = spawned_card {
-                if let Err(err) = update_todo_card_with_spawned_in_db(
-                    &app,
-                    &index,
-                    &updated_card,
-                    next_content.as_deref(),
-                    spawned,
-                    &latest_content,
-                ) {
-                    rollback_project_card_attachment_move(moved_attachments.as_ref());
-                    return Err(err);
-                }
-            } else {
-                if let Err(err) =
-                    update_todo_card_in_db(&app, &index, &updated_card, next_content.as_deref())
-                {
-                    rollback_project_card_attachment_move(moved_attachments.as_ref());
-                    return Err(err);
-                }
-            }
-
             let mut outbox_batch = Vec::new();
             for orphan_att in &removed_subtask_attachments {
                 if let Some(orphan_id) = orphan_att["id"].as_str() {
@@ -606,8 +586,6 @@ pub async fn todos_update_card(
                         .cloned()
                         .unwrap_or_default();
                     if !card_has_attachment_id(&card_atts, &next_subtasks, orphan_id) {
-                        let project_id = updated_card["projectId"].as_str();
-                        remove_attachment_files(&app, &payload.id, project_id, orphan_att)?;
                         if let Some(item) = make_attachment_outbox_item(
                             &payload.id,
                             None,
@@ -644,12 +622,68 @@ pub async fn todos_update_card(
                     operation: OutboxOperation::Upsert,
                     payload: build_card_outbox_payload(
                         &updated_card,
-                        latest_content,
+                        latest_content.clone(),
                         base_revision,
                     ),
                 },
             );
-            enqueue_outbox_batch(&app, outbox_batch)?;
+            let persist_result = if let Some(ref spawned) = spawned_card {
+                update_todo_card_with_spawned_and_outbox_in_db(
+                    &app,
+                    &index,
+                    &updated_card,
+                    next_content.as_deref(),
+                    spawned,
+                    &latest_content,
+                    &outbox_batch,
+                )
+            } else {
+                update_todo_card_and_outbox_in_db(
+                    &app,
+                    &index,
+                    &updated_card,
+                    next_content.as_deref(),
+                    &outbox_batch,
+                )
+            };
+            if let Err(err) = persist_result {
+                return match rollback_project_card_attachment_move(moved_attachments.as_ref()) {
+                    Ok(()) => Err(err),
+                    Err(rollback_err) => Err(format!(
+                        "{err}; attachment directory restoration also failed: {rollback_err}"
+                    )),
+                };
+            }
+            if let Some(moved) = moved_attachments.as_ref() {
+                if let Err(err) = finish_project_card_attachment_move(moved) {
+                    eprintln!("[TIDYDESK][TODO] Failed to remove completed project move journal: {err}");
+                }
+            }
+
+            for orphan_att in &removed_subtask_attachments {
+                let card_atts = index["cards"][card_index]["attachments"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let next_subtasks = index["cards"][card_index]["subtasks"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if !card_has_attachment_id(
+                    &card_atts,
+                    &next_subtasks,
+                    orphan_att["id"].as_str().unwrap_or_default(),
+                ) {
+                    if let Err(err) = remove_attachment_files(
+                        &app,
+                        &payload.id,
+                        updated_card["projectId"].as_str(),
+                        orphan_att,
+                    ) {
+                        eprintln!("[TIDYDESK][TODO] Failed to remove orphan attachment files after save: {err}");
+                    }
+                }
+            }
             let counts = todo_counts(&index);
             let state = todo_state_from_cache_or_disk(&app, store, &index, counts.clone())?;
             Ok((state, counts))

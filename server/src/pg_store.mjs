@@ -474,6 +474,7 @@ export function createPostgresSyncStore({ pg, blobStore, ensureSchema, ownsPg = 
       const acked = [];
       const conflicts = [];
       const mergedCards = [];
+      const mergedTodoProjects = [];
 
       const cursorRes = await tx.query(
         "SELECT value FROM sync_meta WHERE key = 'cursor' FOR UPDATE"
@@ -651,6 +652,47 @@ export function createPostgresSyncStore({ pg, blobStore, ensureSchema, ownsPg = 
           );
           await appendEvent('cardComment', entityId, op === 'delete' ? 'delete' : 'upsert');
           acked.push({ entityKind: 'cardComment', entityId });
+        } else if (kind === 'todoProject') {
+          const existingRow = (
+            await tx.query(
+              'SELECT payload_json FROM todo_projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE',
+              [workspaceId, entityId]
+            )
+          ).rows[0];
+          const existing = existingRow
+            ? typeof existingRow.payload_json === 'string'
+              ? JSON.parse(existingRow.payload_json)
+              : existingRow.payload_json
+            : null;
+          const incomingUpdatedAt = Number(payload.updatedAt) || 0;
+          const existingUpdatedAt = Number(existing?.updatedAt) || 0;
+          let storedProject = existing;
+          if (!existing || incomingUpdatedAt > existingUpdatedAt) {
+            storedProject = {
+              ...payload,
+              id: entityId,
+              workspaceId,
+              deletedAt: op === 'delete' ? payload.deletedAt || String(Date.now()) : null
+            };
+            await tx.query(
+              `INSERT INTO todo_projects (workspace_id, id, updated_at, deleted_at, payload_json)
+               VALUES ($1, $2, $3, $4, $5::jsonb)
+               ON CONFLICT (workspace_id, id) DO UPDATE SET
+                 updated_at = EXCLUDED.updated_at,
+                 deleted_at = EXCLUDED.deleted_at,
+                 payload_json = EXCLUDED.payload_json`,
+              [
+                workspaceId,
+                entityId,
+                String(storedProject.updatedAt || Date.now()),
+                storedProject.deletedAt ? String(storedProject.deletedAt) : null,
+                JSON.stringify(storedProject)
+              ]
+            );
+            await appendEvent('todoProject', entityId, op === 'delete' ? 'delete' : 'upsert');
+          }
+          if (storedProject) mergedTodoProjects.push(storedProject);
+          acked.push({ entityKind: 'todoProject', entityId });
         } else if (kind === 'board') {
           acked.push({ entityKind: 'board', entityId });
         }
@@ -666,6 +708,7 @@ export function createPostgresSyncStore({ pg, blobStore, ensureSchema, ownsPg = 
         nextCursor: String(latestCursor),
         acked,
         mergedCards,
+        mergedTodoProjects,
         conflicts
       };
     });
@@ -699,6 +742,8 @@ export function createPostgresSyncStore({ pg, blobStore, ensureSchema, ownsPg = 
       const removedQuickNoteIds = [];
       const cardComments = [];
       const removedCardCommentIds = [];
+      const todoProjects = [];
+      const removedTodoProjectIds = [];
 
       for (const ev of evRows) {
         if (ev.entity_kind === 'card') {
@@ -746,6 +791,21 @@ export function createPostgresSyncStore({ pg, blobStore, ensureSchema, ownsPg = 
           } else {
             cardComments.push(comment);
           }
+        } else if (ev.entity_kind === 'todoProject') {
+          const row = (
+            await tx.query(
+              'SELECT payload_json FROM todo_projects WHERE workspace_id = $1 AND id = $2',
+              [workspaceId, ev.entity_id]
+            )
+          ).rows[0];
+          if (!row) continue;
+          const project =
+            typeof row.payload_json === 'string' ? JSON.parse(row.payload_json) : row.payload_json;
+          if (project.deletedAt) {
+            removedTodoProjectIds.push(project.id);
+          } else {
+            todoProjects.push(project);
+          }
         }
       }
 
@@ -756,7 +816,9 @@ export function createPostgresSyncStore({ pg, blobStore, ensureSchema, ownsPg = 
         quickNotes,
         removedQuickNoteIds,
         cardComments,
-        removedCardCommentIds
+        removedCardCommentIds,
+        todoProjects,
+        removedTodoProjectIds
       };
     });
   }

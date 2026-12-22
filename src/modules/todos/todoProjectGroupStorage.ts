@@ -1,4 +1,4 @@
-import type { TodoCard } from '../../types/todo';
+import type { TodoCard, TodoProjectRecord } from '../../types/todo';
 
 export const TODO_UNGROUPED_PROJECT_SELECTION = '__ungrouped_projects__';
 export const DEFAULT_UNASSIGNED_TASK_GROUP_NAME = '未归属任务';
@@ -8,6 +8,15 @@ export interface TodoProjectGroup {
   name: string;
   createdAt: string;
   updatedAt?: string;
+}
+
+export function toTodoProjectRecord(project: TodoProjectGroup): TodoProjectRecord {
+  return {
+    id: project.id,
+    name: normalizeTodoProjectGroupName(project.name),
+    createdAt: project.createdAt,
+    updatedAt: project.updatedAt || project.createdAt
+  };
 }
 
 export type TodoProjectSelection = string;
@@ -99,13 +108,7 @@ export function mergeTodoProjectGroupsWithCardProjects(
     }
   }
 
-  const groups = existingGroups.map(group => {
-    const cardProject = cardProjectNames.get(group.id);
-    const groupUpdatedAt = Number(group.updatedAt || group.createdAt) || 0;
-    return cardProject && cardProject.updatedAt > groupUpdatedAt
-      ? { ...group, name: cardProject.name }
-      : group;
-  });
+  const groups = [...existingGroups];
   const knownIds = new Set(groups.map(group => group.id));
   for (const card of cards) {
     if (card.deletedAt) continue;

@@ -5,13 +5,13 @@
 > - 项目级本机附件目录与 PDF / Excel 预览设计见：[TODO 项目物理文件夹与附件预览设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)
 > - 文档目录总入口见：[TidyDesk 文档中心](../README.md)
 >
-> **最后核对**：2026-12-22（补充当前通用文件附件行为与项目目录设计入口）
+> **最后核对**：2026-12-22（补充剪贴板图片归属、Excel 按需加载和 SQLite 存储现状）。
 
 ---
 
 ## 一、 当前 TODO 全链路全景（已实现现状）
 
-桌面端当前已完成“本地离线优先 + 多账号工作区目录隔离 + Outbox 发件箱骨架”的数据闭环：
+桌面端当前已实现本地离线存储、多账号工作区隔离和 Outbox 同步数据链路：
 
 ```mermaid
 flowchart LR
@@ -19,15 +19,15 @@ flowchart LR
   CTX["TodoContext 与 NativeClient 抽象层"]
   CMD["Rust 指令路由（card_commands / attachment_commands）"]
   STORE["TodoStoreState 互斥锁 + content_cache"]
-  DISK["账号隔离存储（boards.json + cards/*.md + attachments/card_id/）"]
+  DISK["账号/工作区 SQLite（todo_projects / todo_cards / sync_outbox）与项目附件目录"]
   SNIP["截屏网关（capture/snip.rs）"]
-  OUTBOX["SyncOutbox（sync-outbox.json，仅账号模式入队）"]
+  OUTBOX["SyncOutbox（工作区 SQLite，仅账号模式入队）"]
   ASSET["asset_protocol（tidydesk-asset://, Cache-Control: no-store）"]
 
   UI -->|"Summary 看板态 / Detail 详情水合（按 id + revision）"| CTX
   CTX -->|"Tauri IPC / 串行子任务队列"| CMD
   CMD --> STORE
-  STORE -->|"atomic write / 两阶段目录删卡"| DISK
+  STORE -->|"SQLite 事务 / 附件目录操作"| DISK
   CMD -->|"SnipTarget::TodoCard"| SNIP
   SNIP -->|"attach_png_to_todo_card"| CMD
   CMD -->|"OutboxEntityKind::Card"| OUTBOX
@@ -37,8 +37,9 @@ flowchart LR
 
 ### 当前已闭环的关键能力
 - **摘要与详情隔离投影**：[store.rs](../../src-tauri/src/todos/store.rs) 通过 `enrich_card_summary_view` 向看板列表仅下发 `summaryText`、封面置顶的 `previewAttachments`（最多 2 项）、`extraAttachmentCount`、`subtaskTotal/Completed` 与 `revision`；详情窗通过 `todos_get_card_detail` 按需水合全量 Markdown 正文、`subtasks[]` 与 `attachments[]`。
-- **主任务与子任务统一附件归属**：[attachment_commands.rs](../../src-tauri/src/todos/attachment_commands.rs) 的 `resolve_attachment_list_mut(card, subtask_id)` 统一主卡和子任务的图片与文件附件列表；附件增删进入 `Outbox` 链路，图片另支持焦点/裁剪设置、摄像头拍照、框选截屏与 `Ctrl+V` 粘贴。删子任务或删卡时清理其磁盘附件，并修正失效封面引用。
-- **通用文件附件现状**：PDF、Office、文本、CSV、JSON、YAML 与 ZIP/7Z 文件保存在 `attachments/projects/<projectId>/cards/<cardId>/attachments/`，详情窗附件区域支持拖入和选择。PDF 和 XLS/XLSX 已接入 TidyDesk 内只读预览，文件列表仍可调用 Windows 系统默认程序。读取 TODO 状态时会统一迁移旧 `attachments/<cardId>/`，资产读取保留旧目录回退，项目目录和预览设计见[项目附件设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)。
+- **主任务与子任务统一附件归属**：[attachment_commands.rs](../../src-tauri/src/todos/attachment_commands.rs) 的 `resolve_attachment_list_mut(card, subtask_id)` 统一主卡和子任务的图片与文件附件列表；附件增删进入 `Outbox` 链路，图片另支持焦点/裁剪设置、摄像头拍照、框选截屏与 `Ctrl+V` 粘贴。任务描述输入框粘贴图片固定加入主任务附件，弹窗其他区域按当前媒体目标处理；删子任务或删卡时清理其磁盘附件，并修正失效封面引用。
+- **项目记录持久化与同步**：项目记录保存在当前账号和工作区的 SQLite `todo_projects` 表中，纯本地记录保存在本机 SQLite。项目创建和改名将记录与 `todoProject` Outbox 项放入同一事务。项目选择保存在本机偏好中，卡片 `projectName` 仅作为旧数据和卡片快照兼容字段。
+- **通用文件附件现状**：PDF、Office、文本、CSV、JSON、YAML 与 ZIP/7Z 文件保存在 `<account_todos_root>/attachments/projects/<projectId>/cards/<cardId>/attachments/`，详情窗附件区域支持拖入和选择。任务描述输入框支持图片粘贴并将图片加入主任务附件。PDF 和 XLS/XLSX 已接入 TidyDesk 内只读预览，Excel 每张表最多读取 500 行、预览网格最多显示 80 列，解析库只在打开 Excel 预览时加载。附件迁移由 SQLite 标记控制，成功后不再逐次扫描全部卡片，迁移失败会在后续读取时重试。资产读取保留旧目录回退，项目目录和预览设计见[项目附件设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)。
 - **多维交互与硬件边界防护**：包含新建草稿误触确认、外部拖图防 WebView 劫持、子任务并发串行队列与“新建子任务后立即可拍/截屏”顺序保障、窗体隐藏自动释放摄像头视频流、截屏异常强制恢复 TODO 窗口及前端 `> 20 MB` / `.svg` 前置拦截。
 - **多账号工作区隔离**：[accounts/session.rs](../../src-tauri/src/accounts/session.rs) 与 [accounts/commands.rs](../../src-tauri/src/accounts/commands.rs) 隔离纯本地目录与 `accounts/<user_id>/`，切号时清除缓存、`asset_protocol.rs` 返回 `no-store` 防止跨账号污染。
 
@@ -51,7 +52,7 @@ flowchart LR
 | 编号 | 断层现象 | 代码真实位置 | 对桌面与移动端的影响 | 修复状态 |
 | --- | --- | --- | --- | --- |
 | **G1** | `OutboxEntityKind::Card` 快照携带正文 `.md` 与 `baseRevision`；`OutboxEntityKind::Attachment` 已接入增/删/删子任务/删卡队列 | [card_commands.rs](../../src-tauri/src/todos/card_commands.rs)、[attachment_commands.rs](../../src-tauri/src/todos/attachment_commands.rs) | 上云后卡片正文与附件文件均可完整推送 | ✅ 已补齐（Phase 2.5） |
-| **G2** | `accounts_import_local_todos` 导入旧卡片已批量补写 Outbox；`sync-outbox.json` 满队列改为显式阻断报错（`Fail Loudly`） | [accounts/commands.rs](../../src-tauri/src/accounts/commands.rs)、[outbox.rs](../../src-tauri/src/sync/outbox.rs) | 单机导入账号任务完整进入队列，杜绝静默丢头 | ✅ 已补齐（Phase 2.5） |
+| **G2** | `accounts_import_local_todos` 导入旧卡片已批量补写 Outbox；SQLite `sync_outbox` 满队列会显式阻断写入 | [accounts/commands.rs](../../src-tauri/src/accounts/commands.rs)、[outbox.rs](../../src-tauri/src/sync/outbox.rs) | 单机导入账号任务完整进入队列，杜绝静默丢头 | ✅ 已补齐（Phase 2.5） |
 | **G3** | Token 通过 Windows DPAPI 加密写入账号隔离目录（零明文），`last_sync_cursor` 与服务端点按账号 `sync-profile.json` 保留 | [credentials.rs](../../src-tauri/src/accounts/credentials.rs)、[accounts/session.rs](../../src-tauri/src/accounts/session.rs) | 切换账号不丢游标，后续真实 HTTPS 同步可直接读取安全 Token | ✅ 已补齐（Phase 2.5） |
 | **G4** | 前后端看板列统一采用 `ranking.rs` 的 `position` 字典序单源排序，规范化派生兼容字段 `cardOrder` | [ranking.rs](../../src-tauri/src/todos/ranking.rs)、[TodoContext.tsx](../../src/context/TodoContext.tsx) | 消除手机与电脑同时插卡时的 `cardOrder` 数组冲突 | ✅ 已补齐（Phase 2.5） |
 | **G5** | `attachments.rs` 已替换为纯 Rust FIPS 180-4 SHA-256；`asset_protocol.rs` 已支持缺失附件远端懒下载，服务端 MVP 与预取回写已落地 | [attachments.rs](../../src-tauri/src/todos/attachments.rs)、[asset_protocol.rs](../../src-tauri/src/asset_protocol.rs)、[engine.rs](../../src-tauri/src/sync/engine.rs) | 桌面端已打通「缩略图预取 + 灯箱原图懒加载」全链路 | ✅ 已落地（Phase 3） |
@@ -68,7 +69,7 @@ flowchart TD
     MOD["模型与规范化（todos/model + ranking）"]
     SYN["SyncEngine（Outbox + Push/Pull + 成员级合并）"]
     IMG["纯 Rust 媒体处理（EXIF + 480px 缩略图 + sha2）"]
-    SQL["本地事务存储（boards.json/.md -> 后续平迁 SQLite）"]
+    SQL["本地事务存储（桌面 SQLite 已落地）"]
   end
 
   subgraph Desktop["Windows 桌面端"]
@@ -103,8 +104,8 @@ flowchart TD
 3. **成员级并发合并规约（拒绝整卡粗暴覆盖）**：
    - **卡片标量字段**（`title` / `contentMd` / `columnId` / `position` / `coverAttachmentId`）：附带 `baseRevision` 提交服务端；若远端版本已推进且正文文本存在双端同时修改，保留冲突副本提示人工处理，绝不静默丢文本。
    - **子任务清单（`subtasks`）与附件（`attachments`）**：按唯一 `id` 拆分为独立成员记录（各带 `updatedAt` 与显式 `deletedAt` 墓碑），以 `id` 并集归并：桌面勾选子任务 A 的同时，手机给子任务 B 拍下照片，合并后两项变更同时存在、零覆盖。
-4. **本地存储升级路线（JSON → 嵌入式 SQLite）**：
-   - 在正式对接云端增量游标（Phase 3）时，将 `boards.json` + 离散 `.md` 文件平迁入本地 SQLite（`cards`、`subtasks`、`attachments`、`sync_outbox`、`sync_state` 五张表），同时保留“导出 Markdown / 整包目录备份”能力，解决高频写同步状态锁争用与海量墓碑 GC（例如清除已确认同步且超过 30 天的 `deletedAt` 记录）问题。
+4. **本地存储现状与后续清理**：
+   - 桌面 TODO 看板、卡片和正文已保存在账号/工作区 SQLite 中。项目记录位于 `todo_projects`，待同步事件位于 `sync_outbox`。旧 JSON 数据通过现有迁移入口导入。后续整理按现存 SQLite schema 和实际导出能力维护，不再把 JSON 到 SQLite 的迁移列作待实施步骤。
 
 ---
 
@@ -133,7 +134,7 @@ flowchart LR
 - [x] Summary/Detail 双投影分离与 `revision` 增量水合
 - [x] 主卡片 + 子任务统一 `cardId + subtaskId` 媒体归属（拍照/截屏/拖拽/`Ctrl+V`/灯箱/封面临时回退）
 - [x] 新建草稿防误关、拖图防跳转、子任务串行队列、窗体隐藏自动停相机、截屏异常窗口兜底
-- [x] 多账号目录隔离、Outbox 基础模型、`ranking.rs` 算法骨架与 `40/40` Rust 单测
+- [x] 多账号目录隔离、Outbox 基础模型与 `ranking.rs` 排序算法。当前 Rust 检查结果以 CI 为准。
 
 ### 阶段 B：同步前置断层补齐（对应路线图 **Phase 2.5**，✅ 已完成）
 - [x] **B1**：`Card` Outbox 快照附带 `content` 正文与 `baseRevision`；接入 `OutboxEntityKind::Attachment` 文件增/删/删子任务/删卡队列
@@ -144,7 +145,7 @@ flowchart LR
 
 ### 阶段 C：云端同步引擎上线（对应路线图 **Phase 3**，🚧 代码已完成，待实机联调）
 - [x] **C1**：落地服务端 MVP（`server/`）及 `HttpSyncClient`（`/sync/push`、`/sync/pull`、`/media/presign`）与成员级 `subtask/attachment` 并集归并（[merge.rs](../../src-tauri/src/sync/merge.rs) + 子任务 `deletedAt` 软删墓碑）
-- [x] **C2**：落地已确认超期 Tombstone 定期 GC（`prune_synced_tombstones`）；本地存储事务层（SQLite 替代大 JSON）保留至高数据量阶段按需平迁
+- [x] **C2**：落地已确认超期 Tombstone 定期 GC（`prune_synced_tombstones`）；桌面 TODO 本地事务存储已使用 SQLite，旧 JSON 数据由迁移入口导入
 - [x] **C3**：`engine.rs` 与 `asset_protocol.rs` 落地「缩略图预取回写 + 原图灯箱懒下载 + `syncState` 状态闭环」与 `AccountSyncCard.tsx` 同步控制面板
 
 ### 阶段 D：移动端落地与多端协同（对应路线图 **Phase 4**，🚧 代码已完成，待真机端到端验收）

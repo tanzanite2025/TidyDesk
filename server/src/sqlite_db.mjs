@@ -44,6 +44,15 @@ CREATE TABLE IF NOT EXISTS cards (
   PRIMARY KEY (workspace_id, id)
 );
 
+CREATE TABLE IF NOT EXISTS todo_projects (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  payload_json TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, id)
+);
+
 CREATE TABLE IF NOT EXISTS quick_notes (
   workspace_id TEXT NOT NULL,
   id TEXT NOT NULL,

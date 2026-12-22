@@ -58,6 +58,7 @@ function createInitialDb() {
       }
     },
     cards: {},
+    todoProjects: {},
     quickNotes: {},
     cardComments: {},
     mediaBySha256: {},
@@ -94,6 +95,7 @@ export function createSyncStore(dataDir) {
       return;
     }
     db = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+    db.todoProjects ||= {};
     lastStamp = stamp;
   }
 
@@ -425,6 +427,7 @@ export function createSyncStore(dataDir) {
     const acked = [];
     const conflicts = [];
     const mergedCards = [];
+    const mergedTodoProjects = [];
 
     for (const entry of entries) {
       const kind = entry.entityKind;
@@ -498,6 +501,24 @@ export function createSyncStore(dataDir) {
         writeScopedEntity(db.cardComments, workspaceId, entityId, comment);
         appendEvent('cardComment', entityId, op === 'delete' ? 'delete' : 'upsert', workspaceId);
         acked.push({ entityKind: 'cardComment', entityId });
+      } else if (kind === 'todoProject') {
+        if (!db.todoProjects) db.todoProjects = {};
+        const existing = readScopedEntity(db.todoProjects, workspaceId, entityId);
+        const incomingUpdatedAt = Number(payload.updatedAt) || 0;
+        const existingUpdatedAt = Number(existing?.updatedAt) || 0;
+        let storedProject = existing;
+        if (!existing || incomingUpdatedAt > existingUpdatedAt) {
+          storedProject = {
+            ...payload,
+            id: entityId,
+            workspaceId,
+            deletedAt: op === 'delete' ? payload.deletedAt || String(Date.now()) : null
+          };
+          writeScopedEntity(db.todoProjects, workspaceId, entityId, storedProject);
+          appendEvent('todoProject', entityId, op === 'delete' ? 'delete' : 'upsert', workspaceId);
+        }
+        if (storedProject) mergedTodoProjects.push(storedProject);
+        acked.push({ entityKind: 'todoProject', entityId });
       } else if (kind === 'board') {
         acked.push({ entityKind: 'board', entityId });
       }
@@ -508,6 +529,7 @@ export function createSyncStore(dataDir) {
       nextCursor: String(db.cursor),
       acked,
       mergedCards,
+      mergedTodoProjects,
       conflicts
     };
   }
@@ -527,6 +549,8 @@ export function createSyncStore(dataDir) {
     const removedQuickNoteIds = [];
     const cardComments = [];
     const removedCardCommentIds = [];
+    const todoProjects = [];
+    const removedTodoProjectIds = [];
 
     for (const ev of latestSeqByEntity.values()) {
       if (ev.entityKind === 'card') {
@@ -553,6 +577,14 @@ export function createSyncStore(dataDir) {
         } else {
           cardComments.push(comment);
         }
+      } else if (ev.entityKind === 'todoProject') {
+        const project = readScopedEntity(db.todoProjects || {}, workspaceId, ev.entityId);
+        if (!project) continue;
+        if (project.deletedAt) {
+          removedTodoProjectIds.push(project.id);
+        } else {
+          todoProjects.push(project);
+        }
       }
     }
 
@@ -563,7 +595,9 @@ export function createSyncStore(dataDir) {
       quickNotes,
       removedQuickNoteIds,
       cardComments,
-      removedCardCommentIds
+      removedCardCommentIds,
+      todoProjects,
+      removedTodoProjectIds
     };
   }
 

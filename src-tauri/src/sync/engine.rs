@@ -358,6 +358,7 @@ pub async fn execute_account_sync(app: &AppHandle) -> Result<SyncExecutionReport
 
     let mut still_unsynced_cards = HashSet::new();
     let mut still_unsynced_comments = HashSet::new();
+    let mut still_unsynced_projects = HashSet::new();
     for remaining in read_outbox_entries(app)? {
         match remaining.entity_kind {
             OutboxEntityKind::Card => {
@@ -365,6 +366,9 @@ pub async fn execute_account_sync(app: &AppHandle) -> Result<SyncExecutionReport
             }
             OutboxEntityKind::CardComment => {
                 still_unsynced_comments.insert(remaining.entity_id);
+            }
+            OutboxEntityKind::TodoProject => {
+                still_unsynced_projects.insert(remaining.entity_id);
             }
             _ => {}
         }
@@ -415,6 +419,24 @@ pub async fn execute_account_sync(app: &AppHandle) -> Result<SyncExecutionReport
         app,
         &pull_res.quick_notes,
         &pull_res.removed_quick_note_ids,
+    )?;
+
+    let mut merged_projects_by_id = HashMap::new();
+    for project in push_res
+        .merged_todo_projects
+        .iter()
+        .chain(pull_res.todo_projects.iter())
+    {
+        if let Some(project_id) = project["id"].as_str() {
+            merged_projects_by_id.insert(project_id.to_string(), project.clone());
+        }
+    }
+    let merged_projects_to_apply: Vec<Value> = merged_projects_by_id.into_values().collect();
+    crate::todos::apply_synced_todo_projects(
+        app,
+        &merged_projects_to_apply,
+        &pull_res.removed_todo_project_ids,
+        &still_unsynced_projects,
     )?;
 
     let next_cursor = if !pull_res.next_cursor.is_empty() {

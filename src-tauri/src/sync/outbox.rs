@@ -1,4 +1,4 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -32,6 +32,7 @@ pub enum OutboxEntityKind {
     Attachment,
     QuickNote,
     Board,
+    TodoProject,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -74,6 +75,7 @@ fn outbox_kind_key(kind: &OutboxEntityKind) -> &'static str {
         OutboxEntityKind::Attachment => "attachment",
         OutboxEntityKind::QuickNote => "quickNote",
         OutboxEntityKind::Board => "board",
+        OutboxEntityKind::TodoProject => "todoProject",
     }
 }
 
@@ -84,6 +86,7 @@ fn parse_outbox_kind(raw: &str) -> Result<OutboxEntityKind, String> {
         "attachment" => Ok(OutboxEntityKind::Attachment),
         "quickNote" => Ok(OutboxEntityKind::QuickNote),
         "board" => Ok(OutboxEntityKind::Board),
+        "todoProject" => Ok(OutboxEntityKind::TodoProject),
         other => Err(format!("未知 sync_outbox entity_kind: {other}")),
     }
 }
@@ -228,14 +231,12 @@ fn read_outbox_from_conn(conn: &Connection) -> Result<Vec<OutboxEntry>, String> 
     Ok(out)
 }
 
-fn enqueue_outbox_batch_in_conn(
-    conn: &mut Connection,
+fn enqueue_outbox_batch_in_tx(
+    tx: &Transaction<'_>,
     actor_id: &str,
     updated_at: &str,
     items: &[OutboxBatchItem],
 ) -> Result<(), String> {
-    let tx = crate::local_db::begin_immediate_tx(conn)
-        .map_err(|err| format!("开启 sync_outbox 写入事务失败: {err}"))?;
     let mut current_count: usize = usize::try_from(
         tx.query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| {
             r.get::<_, i64>(0)
@@ -307,9 +308,61 @@ fn enqueue_outbox_batch_in_conn(
         }
     }
 
-    tx.commit()
-        .map_err(|err| format!("提交 sync_outbox 写入事务失败: {err}"))?;
     Ok(())
+}
+
+fn enqueue_outbox_batch_in_conn(
+    conn: &mut Connection,
+    actor_id: &str,
+    updated_at: &str,
+    items: &[OutboxBatchItem],
+) -> Result<(), String> {
+    let tx = crate::local_db::begin_immediate_tx(conn)
+        .map_err(|err| format!("开启 sync_outbox 写入事务失败: {err}"))?;
+    enqueue_outbox_batch_in_tx(&tx, actor_id, updated_at, items)?;
+    tx.commit()
+        .map_err(|err| format!("提交 sync_outbox 写入事务失败: {err}"))
+}
+
+/// Persist a workspace change and its Outbox entries in one SQLite transaction.
+/// Local-only workspaces persist the change without creating sync entries.
+pub(crate) fn persist_workspace_change_with_outbox<T>(
+    app: &AppHandle,
+    items: &[OutboxBatchItem],
+    persist: impl FnOnce(&Transaction<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let actor_id = crate::accounts::current_actor_id(app);
+    let now = crate::timestamp_string();
+    let paths = outbox_db_and_legacy_paths(app)?;
+
+    let result = if let Some((db_path, legacy_path)) = paths {
+        let state = app.state::<SyncOutboxState>();
+        let _guard = state
+            .0
+            .lock()
+            .map_err(|_| "failed to lock sync outbox state".to_string())?;
+        let mut conn = open_migrated_outbox_conn(&db_path, &legacy_path)?;
+        let tx = crate::local_db::begin_immediate_tx(&mut conn)
+            .map_err(|err| format!("开启工作区变更事务失败: {err}"))?;
+        let result = persist(&tx)?;
+        enqueue_outbox_batch_in_tx(&tx, &actor_id, &now, items)?;
+        tx.commit()
+            .map_err(|err| format!("提交工作区变更和 Outbox 事务失败: {err}"))?;
+        result
+    } else {
+        let mut conn = crate::local_db::open_workspace_db(app)?;
+        let tx = crate::local_db::begin_immediate_tx(&mut conn)
+            .map_err(|err| format!("开启本地工作区变更事务失败: {err}"))?;
+        let result = persist(&tx)?;
+        tx.commit()
+            .map_err(|err| format!("提交本地工作区变更事务失败: {err}"))?;
+        result
+    };
+
+    if !items.is_empty() && crate::accounts::is_account_sync_active(app) {
+        crate::sync::realtime::schedule_realtime_push_if_active(app);
+    }
+    Ok(result)
 }
 
 /// Coalesce a new mutation entry into the per-account outbox by `(entity_kind, entity_id)`,

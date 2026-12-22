@@ -40,7 +40,7 @@ function migrateLegacySyncJsonIfNeeded(dataDir, db) {
   const parsed = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
   withImmediateTransaction(db, () => {
     const existingCount = db
-      .prepare('SELECT (SELECT COUNT(*) FROM cards) + (SELECT COUNT(*) FROM quick_notes) + (SELECT COUNT(*) FROM sync_events) AS n')
+      .prepare('SELECT (SELECT COUNT(*) FROM cards) + (SELECT COUNT(*) FROM todo_projects) + (SELECT COUNT(*) FROM quick_notes) + (SELECT COUNT(*) FROM sync_events) AS n')
       .get().n;
     const existingCursor = Number(
       db.prepare("SELECT value FROM sync_meta WHERE key = 'cursor'").get()?.value || 0
@@ -74,6 +74,21 @@ function migrateLegacySyncJsonIfNeeded(dataDir, db) {
           workspaceId,
           entityId,
           String(normalized.updatedAt || ''),
+          normalized.deletedAt ? String(normalized.deletedAt) : null,
+          JSON.stringify(normalized)
+        );
+      }
+
+      const todoProjectEntries = extractLegacyScopedRecords(parsed?.todoProjects);
+      const insertTodoProject = db.prepare(
+        'INSERT OR REPLACE INTO todo_projects (workspace_id, id, updated_at, deleted_at, payload_json) VALUES (?, ?, ?, ?, ?)'
+      );
+      for (const { workspaceId, entityId, record } of todoProjectEntries) {
+        const normalized = { ...record, id: entityId, workspaceId };
+        insertTodoProject.run(
+          workspaceId,
+          entityId,
+          String(normalized.updatedAt || normalized.createdAt || ''),
           normalized.deletedAt ? String(normalized.deletedAt) : null,
           JSON.stringify(normalized)
         );
@@ -199,6 +214,12 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
   );
   const stmtGetCard = db.prepare(
     'SELECT payload_json FROM cards WHERE workspace_id = ? AND id = ?'
+  );
+  const stmtGetTodoProject = db.prepare(
+    'SELECT payload_json FROM todo_projects WHERE workspace_id = ? AND id = ?'
+  );
+  const stmtUpsertTodoProject = db.prepare(
+    'INSERT OR REPLACE INTO todo_projects (workspace_id, id, updated_at, deleted_at, payload_json) VALUES (?, ?, ?, ?, ?)'
   );
   const stmtUpsertCard = db.prepare(
     'INSERT OR REPLACE INTO cards (workspace_id, id, updated_at, deleted_at, payload_json) VALUES (?, ?, ?, ?, ?)'
@@ -546,6 +567,7 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
       const acked = [];
       const conflicts = [];
       const mergedCards = [];
+      const mergedTodoProjects = [];
 
       const appendEvent = (entityKind, entityId, operation) => {
         cursor += 1;
@@ -658,6 +680,30 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
           );
           appendEvent('cardComment', entityId, op === 'delete' ? 'delete' : 'upsert');
           acked.push({ entityKind: 'cardComment', entityId });
+        } else if (kind === 'todoProject') {
+          const existingRow = stmtGetTodoProject.get(workspaceId, entityId);
+          const existing = existingRow ? JSON.parse(existingRow.payload_json) : null;
+          const incomingUpdatedAt = Number(payload.updatedAt) || 0;
+          const existingUpdatedAt = Number(existing?.updatedAt) || 0;
+          let storedProject = existing;
+          if (!existing || incomingUpdatedAt > existingUpdatedAt) {
+            storedProject = {
+              ...payload,
+              id: entityId,
+              workspaceId,
+              deletedAt: op === 'delete' ? payload.deletedAt || String(Date.now()) : null
+            };
+            stmtUpsertTodoProject.run(
+              workspaceId,
+              entityId,
+              String(storedProject.updatedAt || Date.now()),
+              storedProject.deletedAt ? String(storedProject.deletedAt) : null,
+              JSON.stringify(storedProject)
+            );
+            appendEvent('todoProject', entityId, op === 'delete' ? 'delete' : 'upsert');
+          }
+          if (storedProject) mergedTodoProjects.push(storedProject);
+          acked.push({ entityKind: 'todoProject', entityId });
         } else if (kind === 'board') {
           acked.push({ entityKind: 'board', entityId });
         }
@@ -668,6 +714,7 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
         nextCursor: String(cursor),
         acked,
         mergedCards,
+        mergedTodoProjects,
         conflicts
       };
     });
@@ -685,6 +732,8 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
       const removedQuickNoteIds = [];
       const cardComments = [];
       const removedCardCommentIds = [];
+      const todoProjects = [];
+      const removedTodoProjectIds = [];
 
       for (const ev of rows) {
         if (ev.entity_kind === 'card') {
@@ -714,6 +763,15 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
           } else {
             cardComments.push(comment);
           }
+        } else if (ev.entity_kind === 'todoProject') {
+          const row = stmtGetTodoProject.get(workspaceId, ev.entity_id);
+          if (!row) continue;
+          const project = JSON.parse(row.payload_json);
+          if (project.deletedAt) {
+            removedTodoProjectIds.push(project.id);
+          } else {
+            todoProjects.push(project);
+          }
         }
       }
 
@@ -724,7 +782,9 @@ export function createSqliteSyncStore(dataDir, { dbHandle = null } = {}) {
         quickNotes,
         removedQuickNoteIds,
         cardComments,
-        removedCardCommentIds
+        removedCardCommentIds,
+        todoProjects,
+        removedTodoProjectIds
       };
     });
   }
