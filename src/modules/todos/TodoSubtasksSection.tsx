@@ -164,11 +164,9 @@ export const TodoSubtasksSection: React.FC<TodoSubtasksSectionProps> = ({
   };
 
   const toggleSubtaskMedia = (subtaskId: string) => {
-    setExpandedSubtaskId(prev => {
-      const next = prev === subtaskId ? null : subtaskId;
-      mediaHandlers?.onActivateTarget(next);
-      return next;
-    });
+    const next = expandedSubtaskId === subtaskId ? null : subtaskId;
+    setExpandedSubtaskId(next);
+    mediaHandlers?.onActivateTarget(next);
   };
 
   return (
@@ -223,12 +221,12 @@ export const TodoSubtasksSection: React.FC<TodoSubtasksSectionProps> = ({
                     : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-white'
                 }`}
               >
-                <div className="group flex items-center gap-2 px-2.5 py-2">
+                <div className="group relative isolate flex items-center gap-2 px-2.5 py-2">
                   <button
                     type="button"
                     disabled={disabled}
                     onClick={() => toggleItem(item.id)}
-                    className={`grid h-4 w-4 shrink-0 place-items-center rounded border transition-colors ${
+                    className={`relative z-10 grid h-4 w-4 shrink-0 place-items-center rounded border transition-colors ${
                       item.completed
                         ? 'border-emerald-500 bg-emerald-500 text-white'
                         : 'border-slate-300 bg-white hover:border-sky-500'
@@ -283,24 +281,22 @@ export const TodoSubtasksSection: React.FC<TodoSubtasksSectionProps> = ({
                     </div>
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        onDoubleClick={() => startEdit(item)}
-                        onClick={() => startEdit(item)}
+                      <span
                         className={`min-w-0 flex-1 truncate text-left text-[12px] ${
                           item.completed ? 'text-slate-400 line-through' : 'text-slate-800'
                         }`}
-                        title="点击编辑子任务内容"
                       >
                         {item.title}
-                      </button>
+                      </span>
 
-                      {/* Inline mini preview thumbs + media drawer toggle */}
+                      {/* Stretch the toggle over the header, with independent actions above it. */}
                       {mediaHandlers && (
                         <button
                           type="button"
                           onClick={() => toggleSubtaskMedia(item.id)}
-                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                          aria-expanded={isExpanded}
+                          aria-label={`${isExpanded ? '收起' : '展开'}子任务「${item.title}」附件`}
+                          className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors after:absolute after:inset-0 ${
                             isExpanded || subAttachmentCount > 0
                               ? 'border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100'
                               : 'border-slate-200 bg-white text-slate-500 opacity-85 hover:bg-slate-100 hover:text-slate-800 group-hover:opacity-100'
@@ -326,7 +322,7 @@ export const TodoSubtasksSection: React.FC<TodoSubtasksSectionProps> = ({
                         </button>
                       )}
 
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 [&>button]:relative [&>button]:z-10">
                         <button
                           type="button"
                           disabled={disabled || index === 0}

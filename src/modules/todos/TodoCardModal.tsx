@@ -55,7 +55,7 @@ import {
   todoCardDraftStorageKey
 } from './cardDraft';
 import { MarkdownPreview } from './MarkdownPreview';
-import { getTodoPriorityMeta, normalizeTodoPriority, TODO_PRIORITY_OPTIONS } from './priority';
+import { normalizeTodoPriority, TODO_PRIORITY_OPTIONS } from './priority';
 import { collectBoardTags, getTodoTagBadgeClass, normalizeTodoTags } from './tagsAndFilter';
 import {
   isAllowedDocumentFile,
@@ -1330,8 +1330,8 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 紧急度
               </span>
@@ -1363,76 +1363,70 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                 );
               })}
             </div>
-            {getTodoPriorityMeta(priority).value !== 'normal' && (
-              <span className="text-[10px] text-slate-500">
-                卡片将在看板中以{getTodoPriorityMeta(priority).label}级颜色高亮显示
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <Tag size={10} />
+                标签
               </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              <Tag size={10} />
-              标签
-            </span>
-            {tags.map(tag => (
-              <span
-                key={tag}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getTodoTagBadgeClass(tag)}`}
-              >
-                <span>#{tag}</span>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveTag(tag)}
-                  className="rounded-full p-0.5 opacity-70 hover:bg-black/5 hover:opacity-100"
-                  title={`移除标签 ${tag}`}
+              {tags.map(tag => (
+                <span
+                  key={tag}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getTodoTagBadgeClass(tag)}`}
                 >
-                  <X size={10} />
-                </button>
-              </span>
-            ))}
-            {tags.length < 8 && (
-              <div className="inline-flex items-center gap-1">
-                <input
-                  value={tagInput}
-                  onChange={event => setTagInput(event.target.value)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
-                      event.preventDefault();
-                      handleAddTagsFromInput();
-                    }
-                  }}
-                  placeholder="输入标签回车添加..."
-                  className="h-6 w-32 rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[10px] font-medium text-slate-700 outline-none placeholder:text-slate-400 focus:w-40 focus:border-sky-400 focus:bg-white transition-all"
-                />
-                {tagInput.trim() && (
+                  <span>#{tag}</span>
                   <button
                     type="button"
-                    onClick={() => handleAddTagsFromInput()}
-                    className="inline-flex h-6 items-center gap-0.5 rounded-full border border-sky-200 bg-sky-50 px-2 text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
+                    onClick={() => handleRemoveTag(tag)}
+                    className="rounded-full p-0.5 opacity-70 hover:bg-black/5 hover:opacity-100"
+                    title={`移除标签 ${tag}`}
                   >
-                    <Plus size={10} />
-                    添加
+                    <X size={10} />
                   </button>
-                )}
-              </div>
-            )}
-            {suggestedTags.length > 0 && tags.length < 8 && (
-              <div className="flex flex-wrap items-center gap-1 pl-1">
-                <span className="text-[9px] text-slate-400">常用:</span>
-                {suggestedTags.map(suggestion => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    onClick={() => commitTags([...tags, suggestion])}
-                    className="rounded-full border border-dashed border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
-                    title={`添加常用标签 #${suggestion}`}
-                  >
-                    +{suggestion}
-                  </button>
-                ))}
-              </div>
-            )}
+                </span>
+              ))}
+              {tags.length < 8 && (
+                <div className="inline-flex items-center gap-1">
+                  <input
+                    value={tagInput}
+                    onChange={event => setTagInput(event.target.value)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+                        event.preventDefault();
+                        handleAddTagsFromInput();
+                      }
+                    }}
+                    placeholder="输入标签回车添加..."
+                    className="h-6 w-32 rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[10px] font-medium text-slate-700 outline-none placeholder:text-slate-400 transition-all focus:w-40 focus:border-sky-400 focus:bg-white"
+                  />
+                  {tagInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddTagsFromInput()}
+                      className="inline-flex h-6 items-center gap-0.5 rounded-full border border-sky-200 bg-sky-50 px-2 text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
+                    >
+                      <Plus size={10} />
+                      添加
+                    </button>
+                  )}
+                </div>
+              )}
+              {suggestedTags.length > 0 && tags.length < 8 && (
+                <div className="flex flex-wrap items-center gap-1 pl-1">
+                  <span className="text-[9px] text-slate-400">常用:</span>
+                  {suggestedTags.map(suggestion => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      onClick={() => commitTags([...tags, suggestion])}
+                      className="rounded-full border border-dashed border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+                      title={`添加常用标签 #${suggestion}`}
+                    >
+                      +{suggestion}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -1625,7 +1619,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
 
         {/* Adaptive Workbench Body: Single column <1024px, Balanced Two-Column >=1024px */}
         <div className="min-h-0 flex-1 overflow-y-auto bg-[#f4f6fb] p-5 lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)] lg:gap-5 lg:overflow-hidden">
-          {/* Left Column: Description & Structured Subtasks */}
+          {/* Left Column: Description & Attachments */}
           <div className="space-y-4 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
             <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
               <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
@@ -1673,7 +1667,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                       void saveDetailDraft(activeCard.id, title, content);
                     }
                   }}
-                  placeholder="填写任务说明、验收标准或链接；在此处 Ctrl+V 图片会自动放入右侧图片区..."
+                  placeholder="填写任务说明、验收标准或链接；在此处 Ctrl+V 图片会自动放入下方图片区..."
                   className="min-h-[140px] max-h-[260px] w-full resize-y bg-white p-3.5 text-[12px] leading-5 text-slate-800 outline-none placeholder:text-slate-400"
                 />
               ) : (
@@ -1683,51 +1677,6 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
               )}
             </section>
 
-            <TodoSubtasksSection
-              subtasks={subtasks}
-              onChange={handleSubtasksChange}
-              disabled={isSubmitting}
-              mediaHandlers={{
-                coverAttachmentId,
-                isUploading: isSubmitting || isUploadingAttachment,
-                activeMediaSubtaskId,
-                onActivateTarget: subtaskId => setActiveMediaSubtaskId(subtaskId),
-                onOpenCamera: subtaskId =>
-                  void runMediaAction(async () => {
-                    setCameraTarget({ subtaskId });
-                  }),
-                onStartSnip: subtaskId =>
-                  void runMediaAction(async cardId => {
-                    await startSnipForCard(cardId, subtaskId);
-                  }),
-                onPickImage: subtaskId =>
-                  void runMediaAction(async cardId => {
-                    await pickAndAddAttachment(cardId, subtaskId);
-                  }),
-                onPickFile: subtaskId =>
-                  void runMediaAction(async cardId => {
-                    await pickAndAddFileAttachment(cardId, subtaskId);
-                  }),
-                onPreviewFile: (_subtaskId, att) => setDocumentPreviewAttachment(att),
-                onOpenOrDownloadFile: async (subtaskId, att) => {
-                  if (activeCard) {
-                    await openOrDownloadAttachment(activeCard.id, att.id, subtaskId);
-                  }
-                },
-                onUploadFiles: (subtaskId, files) =>
-                  runMediaAction(cardId => uploadImageFiles(cardId, files, subtaskId)),
-                onSetCover: attachmentId =>
-                  activeCard && void setCardCover(activeCard.id, attachmentId),
-                onUpdateMeta: (subtaskId, attachmentId, patch) =>
-                  void handleUpdateAttachmentMeta(attachmentId, patch, subtaskId),
-                onDeleteAttachment: (subtaskId, attachmentId) =>
-                  activeCard && void deleteAttachment(activeCard.id, attachmentId, subtaskId)
-              }}
-            />
-          </div>
-
-          {/* Right Column: Layered Media Attachments & Card Comments */}
-          <div className="mt-4 space-y-4 lg:mt-0 lg:min-h-0 lg:overflow-y-auto lg:pl-1">
             <TodoAttachmentsSection
               attachments={attachments}
               coverAttachmentId={coverAttachmentId}
@@ -1772,15 +1721,62 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                 activeCard && void deleteAttachment(activeCard.id, attachmentId, null)
               }
             />
+          </div>
+
+          {/* Right Column: Structured Subtasks & Card Comments */}
+          <div className="mt-4 space-y-4 lg:mt-0 lg:min-h-0 lg:overflow-y-auto lg:pl-1">
+
+            <TodoSubtasksSection
+              subtasks={subtasks}
+              onChange={handleSubtasksChange}
+              disabled={isSubmitting}
+              mediaHandlers={{
+                coverAttachmentId,
+                isUploading: isSubmitting || isUploadingAttachment,
+                activeMediaSubtaskId,
+                onActivateTarget: subtaskId => setActiveMediaSubtaskId(subtaskId),
+                onOpenCamera: subtaskId =>
+                  void runMediaAction(async () => {
+                    setCameraTarget({ subtaskId });
+                  }),
+                onStartSnip: subtaskId =>
+                  void runMediaAction(async cardId => {
+                    await startSnipForCard(cardId, subtaskId);
+                  }),
+                onPickImage: subtaskId =>
+                  void runMediaAction(async cardId => {
+                    await pickAndAddAttachment(cardId, subtaskId);
+                  }),
+                onPickFile: subtaskId =>
+                  void runMediaAction(async cardId => {
+                    await pickAndAddFileAttachment(cardId, subtaskId);
+                  }),
+                onPreviewFile: (_subtaskId, att) => setDocumentPreviewAttachment(att),
+                onOpenOrDownloadFile: async (subtaskId, att) => {
+                  if (activeCard) {
+                    await openOrDownloadAttachment(activeCard.id, att.id, subtaskId);
+                  }
+                },
+                onUploadFiles: (subtaskId, files) =>
+                  runMediaAction(cardId => uploadImageFiles(cardId, files, subtaskId)),
+                onSetCover: attachmentId =>
+                  activeCard && void setCardCover(activeCard.id, attachmentId),
+                onUpdateMeta: (subtaskId, attachmentId, patch) =>
+                  void handleUpdateAttachmentMeta(attachmentId, patch, subtaskId),
+                onDeleteAttachment: (subtaskId, attachmentId) =>
+                  activeCard && void deleteAttachment(activeCard.id, attachmentId, subtaskId)
+              }}
+            />
+
             {mode === 'detail' && activeCard && (
               <TodoCommentsSection
                 cardId={activeCard.id}
+                cardTitle={title}
                 onDraftDirtyChange={setHasUnsavedCommentDraft}
               />
             )}
           </div>
         </div>
-
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-slate-200 bg-white px-5 py-2.5 text-[11px] text-slate-500">
           {mode === 'create' ? (

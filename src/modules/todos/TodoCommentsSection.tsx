@@ -11,6 +11,7 @@ import {
 
 interface TodoCommentsSectionProps {
   cardId: string;
+  cardTitle?: string;
   onDraftDirtyChange?: (hasUnsavedDraft: boolean) => void;
 }
 
@@ -44,6 +45,7 @@ function initialsOf(name: string): string {
 
 export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
   cardId,
+  cardTitle,
   onDraftDirtyChange
 }) => {
   const {
@@ -273,9 +275,16 @@ export const TodoCommentsSection: React.FC<TodoCommentsSectionProps> = ({
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
       <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-800">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold text-slate-800">
           <MessageSquare size={13} className="text-sky-600" />
-          <span>协作评论</span>
+          <span className="shrink-0">任务评论</span>
+          <span className="shrink-0 text-slate-300">·</span>
+          <span
+            className="min-w-0 truncate font-semibold text-sky-700"
+            title={cardTitle?.trim() || '未命名任务'}
+          >
+            {cardTitle?.trim() || '未命名任务'}
+          </span>
           <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
             {comments.length}
           </span>
