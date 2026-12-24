@@ -1,5 +1,5 @@
 import type { QuickNote } from '../types/quick-note';
-import type { TodoCard, TodoCardComment } from '../types/todo';
+import type { TodoCard, TodoCardComment, TodoProjectRecord } from '../types/todo';
 
 export const WEB_DETACHED_SCOPE_KEY = 'tidydesk_mobile_detached_scope_v1';
 const WEB_OFFLINE_STATE_PREFIX = 'tidydesk_mobile_offline_state_v1:';
@@ -25,6 +25,7 @@ export interface MobileOutboxEntry {
 export interface MobileOfflineWorkspaceState {
   updatedAt: string;
   cards: TodoCard[];
+  todoProjects?: TodoProjectRecord[];
   commentsByCardId: Record<string, TodoCardComment[]>;
   quickNotes: QuickNote[];
   outbox: MobileOutboxEntry[];
@@ -34,6 +35,7 @@ function emptyOfflineState(): MobileOfflineWorkspaceState {
   return {
     updatedAt: String(Date.now()),
     cards: [],
+    todoProjects: [],
     commentsByCardId: {},
     quickNotes: [],
     outbox: []
@@ -132,6 +134,7 @@ export function readOfflineWorkspaceState(
     const parsed = JSON.parse(raw) as Partial<MobileOfflineWorkspaceState>;
     return {
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : String(Date.now()),
+      todoProjects: Array.isArray(parsed.todoProjects) ? parsed.todoProjects.filter(project => !project.deletedAt) : [],
       cards: Array.isArray(parsed.cards) ? parsed.cards : [],
       commentsByCardId:
         parsed.commentsByCardId && typeof parsed.commentsByCardId === 'object'
@@ -155,6 +158,7 @@ export function writeOfflineWorkspaceState(
   const key = makeScopeStorageKey(userId, workspaceId);
   const sanitized: MobileOfflineWorkspaceState = {
     updatedAt: state.updatedAt || String(Date.now()),
+    todoProjects: state.todoProjects || [],
     cards: state.cards.map(stripEphemeralMediaUrls),
     commentsByCardId: state.commentsByCardId,
     quickNotes: state.quickNotes,

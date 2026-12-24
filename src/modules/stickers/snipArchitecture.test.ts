@@ -19,6 +19,7 @@ import {
   logicalRectToPhysical,
   moveRectWithinViewport,
   resizeRectByHandle,
+  SNIP_SIZE_BADGE_CLEARANCE,
   snapAnglePoint,
   snapSquarePoint
 } from './snipGeometry';
@@ -78,6 +79,20 @@ describe('snipGeometry selection & HiDPI transforms', () => {
       viewport
     );
     expect(fullScreen.placement).toBe('inside');
+  });
+
+  it('keeps the toolbar and size badge apart for tiny right-edge selections', () => {
+    const toolbar = { width: 632, height: 76 };
+    const topRight = { x: 1272, y: 0, width: 8, height: 8 };
+    const below = computeFloatingToolbarPosition(topRight, toolbar, viewport);
+    expect(below.placement).toBe('below');
+    expect(below.x + toolbar.width).toBe(viewport.width - 8);
+    expect(below.y).toBeGreaterThanOrEqual(8 + SNIP_SIZE_BADGE_CLEARANCE);
+
+    const bottomRight = { ...topRight, y: viewport.height - topRight.height };
+    const above = computeFloatingToolbarPosition(bottomRight, toolbar, viewport);
+    expect(above.placement).toBe('above');
+    expect(above.y + toolbar.height).toBeLessThanOrEqual(bottomRight.y - SNIP_SIZE_BADGE_CLEARANCE);
   });
 
   it('maps logical viewport rects into exact clamped HiDPI physical image pixels', () => {

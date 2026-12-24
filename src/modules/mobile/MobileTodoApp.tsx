@@ -18,7 +18,7 @@ import { resolveDefaultMobileServerEndpoint } from '../../native/web-http-helper
 import type { AccountSessionSnapshot, RemoteWorkspaceInfo } from '../../types/todo';
 import { isAttachmentFileOversized, isImageFile } from '../todos/mediaUtils';
 import { TodoCardModal } from '../todos/TodoCardModal';
-import { mergeTodoProjectGroupsWithCardProjects } from '../todos/todoProjectGroupStorage';
+import type { TodoProjectRecord } from '../../types/todo';
 import { TodoArchiveDrawer } from '../todos/TodoArchiveDrawer';
 import { clearCommentDraftCache } from '../todos/TodoCommentsSection';
 import { TodoCardTile } from '../todos/TodoCardTile';
@@ -113,10 +113,21 @@ const MobileBoardContent: React.FC<{
   const [workspaceActionBusy, setWorkspaceActionBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<TodoFilterCriteria>(EMPTY_TODO_FILTER);
-  const projectGroups = useMemo(
-    () => mergeTodoProjectGroupsWithCardProjects([], cards),
-    [cards]
-  );
+  const [projectGroups, setProjectGroups] = useState<TodoProjectRecord[]>([]);
+  useEffect(() => {
+    let disposed = false;
+    const refreshWorkspaceProjects = async () => {
+      try {
+        const projects = await nativeClient.todos.listProjects?.();
+        if (!disposed) setProjectGroups(projects || []);
+      } catch (error) {
+        if (!disposed) setLocalError('读取项目失败: ' + String(error));
+      }
+    };
+    const unsubscribe = nativeClient.todos.onProjectsUpdated?.(refreshWorkspaceProjects);
+    void refreshWorkspaceProjects();
+    return () => { disposed = true; unsubscribe?.(); };
+  }, [session.activeUserId, session.detachedUserId, session.workspaceId]);
   const quickPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const uiStateRef = useRef({
     createModalColumnId,
@@ -1013,6 +1024,7 @@ export const MobileTodoApp: React.FC = () => {
   return (
     <TodoProvider client={nativeClient}>
       <MobileBoardContent
+        key={JSON.stringify([session.activeUserId || session.detachedUserId, session.workspaceId])}
         session={session}
         pendingCount={pendingCount}
         onSyncStatusRefresh={refreshPendingCount}

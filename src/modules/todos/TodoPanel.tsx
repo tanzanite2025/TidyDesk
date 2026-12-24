@@ -34,7 +34,6 @@ import {
   DEFAULT_UNASSIGNED_TASK_GROUP_NAME,
   loadUnassignedTaskGroupName,
   loadTodoProjectGroups,
-  mergeTodoProjectGroupsWithCardProjects,
   normalizeTodoProjectGroupName,
   saveTodoProjectGroups,
   toTodoProjectRecord,
@@ -61,6 +60,7 @@ const TodoPanelInner: React.FC = () => {
     listArchivedCards,
     moveCard,
     updateCard,
+    changeTodoCardProject,
     markCardCommentsRead,
     markAllCommentsRead,
     consumePendingFocusCard,
@@ -76,6 +76,7 @@ const TodoPanelInner: React.FC = () => {
   const [boardNotice, setBoardNotice] = useState<string | null>(null);
   const [pendingFocusCardId, setPendingFocusCardId] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<TodoFilterCriteria>(EMPTY_TODO_FILTER);
+  const [isProjectScopeReady, setIsProjectScopeReady] = useState(!nativeClient.isAvailable());
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [todoProjectGroups, setTodoProjectGroups] = useState<TodoProjectGroup[]>([]);
@@ -101,7 +102,9 @@ const TodoPanelInner: React.FC = () => {
   }, [preferenceScope]);
 
   useEffect(() => {
+    if (!isProjectScopeReady) return;
     let disposed = false;
+    setTodoProjectGroups([]);
     const savedProjects = loadTodoProjectGroups(projectGroupScope);
     setUnassignedTaskGroupName(loadUnassignedTaskGroupName(projectGroupScope));
     const savedSelection = (() => {
@@ -125,6 +128,7 @@ const TodoPanelInner: React.FC = () => {
 
       try {
         let projects = await nativeClient.todos.listProjects();
+        if (disposed) return;
         const knownIds = new Set(projects.map(project => project.id));
         const legacyProjects = savedProjects
           .filter(project => !knownIds.has(project.id))
@@ -150,8 +154,8 @@ const TodoPanelInner: React.FC = () => {
         );
       } catch (error) {
         if (disposed) return;
-        setTodoProjectGroups(savedProjects);
-        setSelectedProjectSelection(savedSelection || savedProjects[0]?.id || '');
+        setTodoProjectGroups([]);
+        setSelectedProjectSelection(TODO_UNGROUPED_PROJECT_SELECTION);
         setBoardNotice(error instanceof Error ? error.message : '项目记录读取失败');
       }
     };
@@ -159,14 +163,16 @@ const TodoPanelInner: React.FC = () => {
     return () => {
       disposed = true;
     };
-  }, [projectGroupScope]);
+  }, [isProjectScopeReady, projectGroupScope]);
 
   useEffect(() => {
+    let disposed = false;
     const refreshProjects = () => {
       if (!nativeClient.todos.listProjects) return;
       void nativeClient.todos
         .listProjects()
         .then(projects => {
+          if (disposed) return;
           setTodoProjectGroups(
             projects.map(project => ({
               id: project.id,
@@ -180,49 +186,11 @@ const TodoPanelInner: React.FC = () => {
           setBoardNotice(error instanceof Error ? error.message : '项目记录读取失败');
         });
     };
-    return nativeClient.todos.onProjectsUpdated?.(refreshProjects);
+    const unsubscribe = nativeClient.todos.onProjectsUpdated?.(refreshProjects);
+    return () => { disposed = true; unsubscribe?.(); };
   }, [projectGroupScope]);
 
-  const visibleTodoProjectGroups = useMemo(
-    () => mergeTodoProjectGroupsWithCardProjects(todoProjectGroups, cards),
-    [cards, todoProjectGroups]
-  );
-
-  useEffect(() => {
-    const knownProjectIds = new Set(todoProjectGroups.map(project => project.id));
-    const missingProjects = visibleTodoProjectGroups
-      .filter(project => !knownProjectIds.has(project.id))
-      .map(toTodoProjectRecord);
-    if (missingProjects.length === 0) return;
-    if (!nativeClient.todos.importProjects) {
-      saveTodoProjectGroups(projectGroupScope, visibleTodoProjectGroups);
-      return;
-    }
-
-    let disposed = false;
-    void nativeClient.todos
-      .importProjects(missingProjects)
-      .then(async () => {
-        const projects = await nativeClient.todos.listProjects?.();
-        if (disposed || !projects) return;
-        setTodoProjectGroups(
-          projects.map(project => ({
-            id: project.id,
-            name: project.name,
-            createdAt: project.createdAt,
-            updatedAt: project.updatedAt
-          }))
-        );
-      })
-      .catch(error => {
-        if (!disposed) {
-          setBoardNotice(error instanceof Error ? error.message : '旧项目记录迁移失败');
-        }
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [projectGroupScope, todoProjectGroups, visibleTodoProjectGroups]);
+  const visibleTodoProjectGroups = todoProjectGroups;
 
   useEffect(() => {
     if (!nativeClient.todos.ensureProjectDirectory) return;
@@ -467,11 +435,13 @@ const TodoPanelInner: React.FC = () => {
     void nativeClient.accounts
       .getSession()
       .then(snap => {
+        setIsProjectScopeReady(true);
         setActiveUserId(snap.authMode === 'account' ? snap.activeUserId : null);
         setActiveWorkspaceId(snap.authMode === 'account' ? snap.workspaceId : null);
       })
       .catch(() => undefined);
     const unsubSession = nativeClient.accounts.onSessionChanged(snap => {
+      setIsProjectScopeReady(true);
       setActiveUserId(snap.authMode === 'account' ? snap.activeUserId : null);
       setActiveWorkspaceId(snap.authMode === 'account' ? snap.workspaceId : null);
       clearCommentDraftCache();
@@ -759,6 +729,9 @@ const TodoPanelInner: React.FC = () => {
               />
             ) : (
               <TodoKanbanBoard
+                key={projectGroupScope}
+                projects={visibleTodoProjectGroups}
+                changeTodoCardProject={changeTodoCardProject}
                 columns={board.columns}
                 cards={cards}
                 cardsByColumn={cardsByColumn}

@@ -215,6 +215,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     error: contextError,
     createCard,
     updateCard,
+    changeTodoCardProject,
     deleteCard,
     setCardArchived,
     moveCard,
@@ -238,6 +239,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
 
   // Detail state hydrated on demand from Rust (driven by summary revision changes)
   const [detailCard, setDetailCard] = useState<TodoCard | null>(null);
+  const [isChangingProject, setIsChangingProject] = useState(false);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
 
   // Shared draft state
@@ -272,6 +274,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   const [documentPreviewAttachment, setDocumentPreviewAttachment] =
     useState<TodoAttachment | null>(null);
 
+  const taskFormRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const importTextInputRef = useRef<HTMLInputElement | null>(null);
   const draftScopeRef = useRef('local:default');
@@ -680,6 +683,20 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     return selectedCardSummary;
   }, [detailCard, mode, selectedCardSummary]);
 
+  const canSaveTaskDetails = !!activeCard && detailCard?.id === activeCard.id && !isLoadingDetail;
+
+  useEffect(() => {
+    if (mode !== 'detail' || cameraTarget || documentPreviewAttachment) return;
+    const handleTaskDetailSaveShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      if (canSaveTaskDetails && !event.repeat) taskFormRef.current?.requestSubmit();
+    };
+    window.addEventListener('keydown', handleTaskDetailSaveShortcut);
+    return () => window.removeEventListener('keydown', handleTaskDetailSaveShortcut);
+  }, [mode, cameraTarget, documentPreviewAttachment, canSaveTaskDetails]);
+
   useEffect(() => {
     if (mode !== 'detail' || !activeCard || !isDirty) return undefined;
     const cardId = activeCard.id;
@@ -763,18 +780,20 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
     }
   };
 
-  const commitProjectSelection = (nextProjectId: string) => {
-    const selectedProject = projectGroups.find(project => project.id === nextProjectId);
-    const nextProjectName = selectedProject?.name || null;
-    setProjectId(selectedProject?.id || null);
-    setProjectName(nextProjectName);
+  const commitProjectSelection = async (nextProjectId: string) => {
     if (mode === 'detail' && activeCard) {
-      void updateCard({
-        id: activeCard.id,
-        projectId: selectedProject?.id || '',
-        projectName: nextProjectName || ''
-      });
+      setIsChangingProject(true);
+      setModalNotice(null);
+      try {
+        await changeTodoCardProject(activeCard.id, nextProjectId || null);
+      } finally {
+        setIsChangingProject(false);
+      }
+      return;
     }
+    const project = projectGroups.find(item => item.id === nextProjectId);
+    setProjectId(project?.id || null);
+    setProjectName(project?.name || null);
   };
 
   const handleAddTagsFromInput = (rawText = tagInput) => {
@@ -1202,12 +1221,15 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
       }}
     >
       <form
+        ref={taskFormRef}
         onSubmit={event => {
           if (mode === 'create') {
             void handleSubmitCreate(event);
           } else {
             event.preventDefault();
-            if (activeCard) void saveDetailDraft(activeCard.id, title, content);
+            if (!canSaveTaskDetails) return;
+            event.currentTarget.querySelector<HTMLInputElement>('[data-commit-on-task-save]:focus')?.blur();
+            if (isDirty) void saveDetailDraft(activeCard.id, title, content);
           }
         }}
         onDragOver={preventExternalFileDrop}
@@ -1227,12 +1249,16 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
             <label className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-500">
               <FolderKanban size={11} className="text-sky-600" />
               <select
-                value={projectId || ''}
-                onChange={event => commitProjectSelection(event.target.value)}
+                value={(mode === 'detail' ? selectedCardSummary?.projectId : projectId) || ''}
+                disabled={isChangingProject || (mode === 'detail' && !activeCard)}
+                onChange={event => void commitProjectSelection(event.target.value)}
                 className="max-w-36 bg-transparent text-[10px] font-semibold text-slate-700 outline-none"
                 aria-label="所属项目"
               >
-                <option value="">未分组</option>
+                <option value="">未归属</option>
+                {mode === 'detail' && selectedCardSummary?.projectId && !projectGroups.some(project => project.id === selectedCardSummary.projectId) && (
+                  <option value={selectedCardSummary.projectId} disabled>{selectedCardSummary.projectName || '原项目'}（不可选）</option>
+                )}
                 {projectGroups.map(project => (
                   <option key={project.id} value={project.id}>
                     {project.name}
@@ -1264,9 +1290,9 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
               <>
                 <div className="mx-1 h-4 w-px bg-slate-200" />
                 <button
-                  type="button"
-                  title="立即保存 (Ctrl+Enter)"
-                  onClick={() => void saveDetailDraft(activeCard.id, title, content)}
+                  type="submit"
+                  disabled={!canSaveTaskDetails}
+                  title="立即保存 (Ctrl+S)"
                   className="rounded-md p-1.5 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
                 >
                   <Check size={15} />
@@ -1619,7 +1645,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
 
         {/* Adaptive Workbench Body: Single column <1024px, Balanced Two-Column >=1024px */}
         <div className="min-h-0 flex-1 overflow-y-auto bg-[#f4f6fb] p-5 lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)] lg:gap-5 lg:overflow-hidden">
-          {/* Left Column: Description & Attachments */}
+          {/* Left Column: Description, Attachments & Card Comments */}
           <div className="space-y-4 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
             <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
               <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
@@ -1660,12 +1686,6 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                     if (!blob) return;
                     event.preventDefault();
                     void descriptionPasteActionRef.current(blob);
-                  }}
-                  onKeyDown={event => {
-                    if (mode === 'detail' && activeCard && event.ctrlKey && event.key === 'Enter') {
-                      event.preventDefault();
-                      void saveDetailDraft(activeCard.id, title, content);
-                    }
                   }}
                   placeholder="填写任务说明、验收标准或链接；在此处 Ctrl+V 图片会自动放入下方图片区..."
                   className="min-h-[140px] max-h-[260px] w-full resize-y bg-white p-3.5 text-[12px] leading-5 text-slate-800 outline-none placeholder:text-slate-400"
@@ -1721,11 +1741,18 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                 activeCard && void deleteAttachment(activeCard.id, attachmentId, null)
               }
             />
+
+            {mode === 'detail' && activeCard && (
+              <TodoCommentsSection
+                cardId={activeCard.id}
+                cardTitle={title}
+                onDraftDirtyChange={setHasUnsavedCommentDraft}
+              />
+            )}
           </div>
 
-          {/* Right Column: Structured Subtasks & Card Comments */}
-          <div className="mt-4 space-y-4 lg:mt-0 lg:min-h-0 lg:overflow-y-auto lg:pl-1">
-
+          {/* Right Column: Structured Subtasks */}
+          <div className="mt-4 lg:mt-0 lg:min-h-0 lg:overflow-y-auto lg:pl-1">
             <TodoSubtasksSection
               subtasks={subtasks}
               onChange={handleSubtasksChange}
@@ -1767,14 +1794,6 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
                   activeCard && void deleteAttachment(activeCard.id, attachmentId, subtaskId)
               }}
             />
-
-            {mode === 'detail' && activeCard && (
-              <TodoCommentsSection
-                cardId={activeCard.id}
-                cardTitle={title}
-                onDraftDirtyChange={setHasUnsavedCommentDraft}
-              />
-            )}
           </div>
         </div>
         {/* Footer */}
@@ -1803,8 +1822,18 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
             </>
           ) : (
             <>
-              <span>{isDirty ? '正在等待自动保存...' : '所有修改已实时持久化'}</span>
-              <span>Ctrl+Enter 保存 · Esc 关闭弹窗</span>
+              <span role="status">{isLoadingDetail ? '正在加载…' : isDirty ? '等待自动保存…' : '已保存'}</span>
+              <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                <span>Ctrl+S 保存 · Esc 关闭弹窗</span>
+                <button
+                  type="submit"
+                  disabled={!canSaveTaskDetails}
+                  aria-keyshortcuts="Control+S Meta+S"
+                  className="rounded-lg bg-sky-600 px-4 py-1.5 text-[12px] font-bold text-white shadow-xs hover:bg-sky-500 disabled:opacity-50"
+                >
+                  保存
+                </button>
+              </div>
             </>
           )}
         </div>

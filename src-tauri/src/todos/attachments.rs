@@ -216,6 +216,26 @@ fn move_project_card_attachment_directory_if_needed(
     }
 }
 
+fn reconcile_card_attachment_move_with_saved_project(
+    journal: &ProjectCardAttachmentMoveJournal,
+    saved_project_id: Option<&str>,
+    source_dir: &Path,
+    target_dir: &Path,
+    journal_path: &Path,
+) -> Result<(), String> {
+    if saved_project_id == journal.target_project_id.as_deref() {
+        move_project_card_attachment_directory_if_needed(source_dir, target_dir)?;
+    } else if saved_project_id == journal.source_project_id.as_deref() {
+        move_project_card_attachment_directory_if_needed(target_dir, source_dir)?;
+    } else {
+        return Err(format!(
+            "project move journal for TODO card {} does not match its saved project",
+            journal.card_id
+        ));
+    }
+    remove_project_card_attachment_move_journal(journal_path)
+}
+
 pub(crate) fn recover_project_card_attachment_moves(
     app: &AppHandle,
     index: &Value,
@@ -272,16 +292,13 @@ pub(crate) fn recover_project_card_attachment_moves(
         let target_dir =
             project_card_attachments_dir(app, journal.target_project_id.as_deref(), &card_id)?;
 
-        if current_project_id == journal.target_project_id.as_deref() {
-            move_project_card_attachment_directory_if_needed(&source_dir, &target_dir)?;
-        } else if current_project_id == journal.source_project_id.as_deref() {
-            move_project_card_attachment_directory_if_needed(&target_dir, &source_dir)?;
-        } else {
-            return Err(format!(
-                "project move journal for TODO card {card_id} does not match its saved project"
-            ));
-        }
-        remove_project_card_attachment_move_journal(&journal_path)?;
+        reconcile_card_attachment_move_with_saved_project(
+            &journal,
+            current_project_id,
+            &source_dir,
+            &target_dir,
+            &journal_path,
+        )?;
     }
     Ok(())
 }
@@ -980,6 +997,57 @@ mod tests {
                 .unwrap(),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
+    }
+
+    #[test]
+    fn attachment_move_rollback_and_restart_follow_committed_project_without_losing_files() {
+        let root = temp_test_dir("project-move");
+        let source = root.join("unassigned").join("card");
+        let target = root.join("project").join("card");
+        let journal_path = root.join("pending-project-moves/card.json");
+        let journal = ProjectCardAttachmentMoveJournal {
+            card_id: "card".into(),
+            source_project_id: None,
+            target_project_id: Some("project".into()),
+            source_is_legacy: false,
+        };
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("subtask.pdf"), b"document").unwrap();
+        fs::write(source.join("cover.png"), b"cover").unwrap();
+        let moved = ProjectCardAttachmentMove {
+            source_dir: source.clone(),
+            target_dir: target.clone(),
+            journal_path: journal_path.clone(),
+        };
+        write_project_card_attachment_move_journal(&journal_path, &journal).unwrap();
+        move_project_card_attachment_directory_if_needed(&source, &target).unwrap();
+        rollback_project_card_attachment_move(Some(&moved)).unwrap();
+        assert!(!target.exists() && !journal_path.exists());
+        for saved_project in [None, Some("project")] {
+            write_project_card_attachment_move_journal(&journal_path, &journal).unwrap();
+            move_project_card_attachment_directory_if_needed(&source, &target).unwrap();
+            let recovered = serde_json::from_slice(&fs::read(&journal_path).unwrap()).unwrap();
+            reconcile_card_attachment_move_with_saved_project(
+                &recovered,
+                saved_project,
+                &source,
+                &target,
+                &journal_path,
+            )
+            .unwrap();
+            let committed = if saved_project.is_some() {
+                &target
+            } else {
+                &source
+            };
+            assert_eq!(
+                fs::read(committed.join("subtask.pdf")).unwrap(),
+                b"document"
+            );
+            assert_eq!(fs::read(committed.join("cover.png")).unwrap(), b"cover");
+            assert!(!journal_path.exists());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -481,7 +481,6 @@ pub struct CreateTodoCardPayload {
     pub content: Option<String>,
     pub column_id: Option<String>,
     pub project_id: Option<String>,
-    pub project_name: Option<String>,
     pub priority: Option<String>,
     pub start_date: Option<String>,
     pub start_time: Option<String>,
@@ -501,8 +500,8 @@ pub struct UpdateTodoCardPayload {
     pub title: Option<String>,
     pub content: Option<String>,
     pub column_id: Option<String>,
-    pub project_id: Option<String>,
-    pub project_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_present_todo_project_id")]
+    pub project_id: Option<Option<String>>,
     pub priority: Option<String>,
     pub start_date: Option<String>,
     pub start_time: Option<String>,
@@ -514,6 +513,12 @@ pub struct UpdateTodoCardPayload {
     pub tags: Option<Vec<String>>,
     pub archived: Option<bool>,
     pub subtasks: Option<Vec<TodoSubtaskInput>>,
+}
+
+fn deserialize_present_todo_project_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Deserialize)]

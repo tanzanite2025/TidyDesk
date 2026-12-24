@@ -5,7 +5,7 @@
 > - 项目级本机附件目录与 PDF / Excel 预览设计见：[TODO 项目物理文件夹与附件预览设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)
 > - 文档目录总入口见：[TidyDesk 文档中心](../README.md)
 >
-> **最后核对**：2026-12-22（补充剪贴板图片归属、Excel 按需加载和 SQLite 存储现状）。
+> **最后核对**：2026-12-24（跨项目移动、工作区离线缓存和自动化验收范围）。
 
 ---
 
@@ -39,15 +39,15 @@ flowchart LR
 - **摘要与详情隔离投影**：[store.rs](../../src-tauri/src/todos/store.rs) 通过 `enrich_card_summary_view` 向看板列表仅下发 `summaryText`、封面置顶的 `previewAttachments`（最多 2 项）、`extraAttachmentCount`、`subtaskTotal/Completed` 与 `revision`；详情窗通过 `todos_get_card_detail` 按需水合全量 Markdown 正文、`subtasks[]` 与 `attachments[]`。
 - **主任务与子任务统一附件归属**：[attachment_commands.rs](../../src-tauri/src/todos/attachment_commands.rs) 的 `resolve_attachment_list_mut(card, subtask_id)` 统一主卡和子任务的图片与文件附件列表；附件增删进入 `Outbox` 链路，图片另支持焦点/裁剪设置、摄像头拍照、框选截屏与 `Ctrl+V` 粘贴。任务描述输入框粘贴图片固定加入主任务附件，弹窗其他区域按当前媒体目标处理；删子任务或删卡时清理其磁盘附件，并修正失效封面引用。
 - **项目记录持久化与同步**：项目记录保存在当前账号和工作区的 SQLite `todo_projects` 表中，纯本地记录保存在本机 SQLite。项目创建和改名将记录与 `todoProject` Outbox 项放入同一事务。项目选择保存在本机偏好中，卡片 `projectName` 仅作为旧数据和卡片快照兼容字段。
-- **通用文件附件现状**：PDF、Office、文本、CSV、JSON、YAML 与 ZIP/7Z 文件保存在 `<account_todos_root>/attachments/projects/<projectId>/cards/<cardId>/attachments/`，详情窗附件区域支持拖入和选择。任务描述输入框支持图片粘贴并将图片加入主任务附件。PDF 和 XLS/XLSX 已接入 TidyDesk 内只读预览，Excel 每张表最多读取 500 行、预览网格最多显示 80 列，解析库只在打开 Excel 预览时加载。附件迁移由 SQLite 标记控制，成功后不再逐次扫描全部卡片，迁移失败会在后续读取时重试。资产读取保留旧目录回退，项目目录和预览设计见[项目附件设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)。
+- **桌面通用文件附件现状**：PDF、Office、文本、CSV、JSON、YAML 与 ZIP/7Z 文件保存在 `<account_todos_root>/attachments/projects/<projectId>/cards/<cardId>/attachments/`，详情窗附件区域支持拖入和选择。任务描述输入框支持图片粘贴并将图片加入主任务附件。PDF 和 XLS/XLSX 已接入 TidyDesk 内只读预览，Excel 每张表最多读取 500 行、预览网格最多显示 80 列，解析库只在打开 Excel 预览时加载。附件迁移由 SQLite 标记控制，成功后不再逐次扫描全部卡片，迁移失败会在后续读取时重试。资产读取保留旧目录回退，项目目录和预览设计见[项目附件设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)。
 - **多维交互与硬件边界防护**：包含新建草稿误触确认、外部拖图防 WebView 劫持、子任务并发串行队列与“新建子任务后立即可拍/截屏”顺序保障、窗体隐藏自动释放摄像头视频流、截屏异常强制恢复 TODO 窗口及前端 `> 20 MB` / `.svg` 前置拦截。
 - **多账号工作区隔离**：[accounts/session.rs](../../src-tauri/src/accounts/session.rs) 与 [accounts/commands.rs](../../src-tauri/src/accounts/commands.rs) 隔离纯本地目录与 `accounts/<user_id>/`，切号时清除缓存、`asset_protocol.rs` 返回 `no-store` 防止跨账号污染。
 
 ---
 
-## 二、 核查发现的跨端断层清单（同步/移动端上线前必解）
+## 二、同步基础能力与已修复的断层
 
-尽管桌面单机体验已完备，当前数据链路对照“云端协同 + 移动端并发使用”存在以下 **5 处真实断层**：
+下表记录已补齐的代码路径；不表示所有设备组合均已验收。
 
 | 编号 | 断层现象 | 代码真实位置 | 对桌面与移动端的影响 | 修复状态 |
 | --- | --- | --- | --- | --- |
@@ -154,6 +154,18 @@ flowchart LR
 - [x] **D3**：服务端 `GET /api/v1/sync/events`（SSE 广播）与桌面端 [realtime.rs](../../src-tauri/src/sync/realtime.rs) 后台监听串联双端秒级刷新（真机 Wi-Fi 实测验收待手测）
 
 ---
+
+### 项目目录和离线移动
+
+桌面项目由工作区 SQLite 管理。Web / 移动端通过 `/sync/pull?workspaceId=…&cursor=0` 读取工作区快照，保存 `todoProjects` 中的活动记录，并排除 `removedTodoProjectIds`。按账号和工作区分别保存卡片、项目列表、留言与 Outbox。旧缓存没有项目列表时按空列表加载，下一次拉取补齐，不从卡片快照推断项目或名称。移动端详情选择器订阅这份记录列表，因此空项目也可选。
+
+离线时按上一次同步的项目列表校验；不承诺能预知另一端离线期间的删除。移动只写原卡；在 Web 端，卡片和待推送快照在同一次本地持久化成功后才更新界面。重启后先推送待同步变更，再拉取工作区快照。图片或文档已上传时继续用原远端键读取；离线移动卡片不代表手机支持离线新增二进制附件。
+
+| 验证层次 | 已覆盖或待确认的行为 |
+| --- | --- |
+| 自动化集成 | 两个隔离缓存通过本地 HTTP 服务收发卡片，检查离线移动、重启、留言、子任务文件原始字节和移回未归属；拒绝已知删除 / 其他工作区目标及本地存储失败。 |
+| 真机待验 | Windows 安装包与 Android 真机双向同步、系统文件查看器、断电后的文件锁和日志恢复。 |
+| 待验证边界 | 多端同时改归属或一端离线时另一端删除目标；生产网络、数据库与对象存储的组合。 |
 
 ## 五、 关联文档
 

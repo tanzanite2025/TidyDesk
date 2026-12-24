@@ -44,6 +44,7 @@ interface TodoContextType {
   cardsByColumn: Record<string, TodoCard[]>;
   refreshTodos: () => Promise<void>;
   createCard: (payload: CreateTodoCardInput) => Promise<TodoCard | null>;
+  changeTodoCardProject: (cardId: string, targetProjectId: string | null) => Promise<boolean>;
   updateCard: (payload: UpdateTodoCardInput) => Promise<boolean>;
   deleteCard: (cardId: string) => Promise<boolean>;
   setCardArchived: (cardId: string, archived: boolean) => Promise<boolean>;
@@ -317,6 +318,15 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       return false;
     }
   }, [client]);
+
+  const changeTodoCardProject = useCallback(async (cardId: string, targetProjectId: string | null) => {
+    if (!client.isAvailable()) {
+      setError('当前没有可写的待办工作区');
+      return false;
+    }
+    setError(null);
+    return updateCard({ id: cardId, projectId: targetProjectId });
+  }, [client, updateCard]);
 
   const deleteCard = useCallback(async (cardId: string): Promise<boolean> => {
     if (!client.isAvailable()) return false;
@@ -727,6 +737,7 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       refreshTodos,
       createCard,
       updateCard,
+      changeTodoCardProject,
       deleteCard,
       setCardArchived,
       archiveDoneCards,
@@ -771,6 +782,7 @@ export const TodoProvider: React.FC<{ children: ReactNode; client: NativeClient 
       refreshTodos,
       createCard,
       updateCard,
+      changeTodoCardProject,
       deleteCard,
       setCardArchived,
       archiveDoneCards,

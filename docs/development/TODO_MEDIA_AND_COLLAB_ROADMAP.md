@@ -5,7 +5,7 @@
 > - 项目级本机附件目录与 PDF / Excel 预览设计见：[TODO 项目物理文件夹与附件预览设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)
 > - 文档总入口见：[TidyDesk 文档中心](../README.md)
 >
-> **最后核对**：2026-12-22（校正项目目录路径、剪贴板图片归属、Excel 按需加载和看板新建入口）。
+> **最后核对**：2026-12-24（跨项目移动、工作区离线缓存和自动化验收范围）。
 
 ---
 
@@ -138,7 +138,7 @@
 > **核心目标**：打通秒级实时协同体验，并基于同一跨平台领域核与 `NativeClient.capabilities` 扩展手机端（详细分层与缩略图省流方案见 [TODO 数据链路与桌面/移动端协同架构指南](./TODO_SYNC_AND_MOBILE_ARCHITECTURE.md)）。
 
 - [x] **SSE 实时广播与桌面端订阅**：`server/` 新增 `GET /api/v1/sync/events` 按 `workspaceId` 推送 `sync-changed`（并支持 CORS 与构建后 `dist/` 同域静态托管）；Rust 端新增 `src-tauri/src/sync/realtime.rs`（`sync_set_realtime_enabled` 控制开关、切号/登出自动停止连接、退避重连并在收到远端更新时自动调用 `execute_account_sync` 刷新）。
-- [x] **移动端适配与能力开关**：基于 `NativeClient.capabilities` 在移动端自动屏蔽桌面截屏、开放 `<input capture="environment">` 手机系统相机直拍与相册多选；新增 `src/native/web-http-adapter.ts` 与 `src/modules/mobile/MobileTodoApp.tsx`（`?mode=mobile`），实现“手机拍照建卡 / 子任务拍照 → 电脑端秒级收到推送并展示”。
+- [x] **移动端适配与能力开关**：基于 `NativeClient.capabilities` 在移动端自动屏蔽桌面截屏、开放 `<input capture="environment">` 手机系统相机直拍与相册多选；新增 `src/native/web-http-adapter.ts` 与 `src/modules/mobile/MobileTodoApp.tsx`（`?mode=mobile`），接入手机提交主任务 / 子任务照片与桌面接收更新的代码路径；到达时延和系统相机行为须真机测量。
 - [x] **轻量账户管理、设备会话吊销与共享/私人工作区隔离**：详见 [轻量账户管理、设备吊销与多工作区隔离指南](./TODO_AUTH_AND_WORKSPACE_GUIDE.md)——服务端新增 `scrypt` 密码哈希、SHA-256 Token 吊销、热加载运维 CLI（`server/src/cli.mjs`）及 `private:<userId>` 私有空间强隔离；桌面与移动端支持账号密码登录、设备管理、改密与工作区安全切换。
 
 #### 阶段验收标准
@@ -157,7 +157,9 @@
 - [x] 旧附件迁移由数据库标记控制，并可在两边目录同时存在时逐文件恢复。
 - [x] Excel 预览限定每张表前 500 行和前 80 列。
 - [x] Excel 解析库只在打开 XLS/XLSX 预览时动态加载，普通看板启动不加载该库。
-- [x] 任务状态列变更不移动文件；项目归属变更会移动卡片和子任务附件。
+- [x] 桌面看板右键和桌面 / 移动端详情选择器复用归属写入。桌面移动原卡的附件目录；Web / 手机沿用工作区内的远端附件键，不创建桌面物理目录，也不为移动重复上传附件。
+- [x] 自动化：离线移入空项目、重启回放、独立客户端读取原留言和子任务附件、移回未归属；本地保存失败保持原归属。
+- [ ] 真机：在 Windows 与 Android 间双向操作，检查系统文件打开、右键与拖拽互不干扰，并记录弱网同步耗时。
 - [ ] PDF 内嵌预览和 XLS/XLSX 工作表只读预览完成不同 Windows WebView2 版本的实机验收。
 
 具体数据布局、迁移步骤和验收条件见[TODO 项目物理文件夹与附件预览设计](./TODO_PROJECT_FILE_STORAGE_AND_PREVIEW_DESIGN.md)。

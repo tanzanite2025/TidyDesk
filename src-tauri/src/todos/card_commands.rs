@@ -22,6 +22,7 @@ use super::store::{
     update_todo_card_with_spawned_and_outbox_in_db, update_todo_card_with_spawned_in_db,
     update_todo_cards_batch_in_db, with_todo_store_lock, TodoStoreState,
 };
+use super::todo_project_store::resolve_active_card_project_in_workspace;
 use crate::accounts::{current_actor_id, is_account_sync_active};
 use crate::sync::{enqueue_outbox_batch, OutboxBatchItem, OutboxEntityKind, OutboxOperation};
 use serde_json::{json, Value};
@@ -218,6 +219,10 @@ pub async fn todos_create_card(
                 .column_id
                 .filter(|value| todo_column_ids(&index).contains(value))
                 .unwrap_or_else(|| "todo".to_string());
+            let project = resolve_active_card_project_in_workspace(
+                &crate::local_db::open_workspace_db(&app)?,
+                payload.project_id.as_deref(),
+            )?;
             let card_id = create_todo_id("card");
             let actor_id = current_actor_id(&app);
             let priority = payload
@@ -268,8 +273,8 @@ pub async fn todos_create_card(
                 "id": card_id,
                 "boardId": board_id,
                 "columnId": column_id,
-                "projectId": payload.project_id.as_deref().map(str::trim).filter(|v| !v.is_empty()),
-                "projectName": payload.project_name.as_deref().map(str::trim).filter(|v| !v.is_empty()),
+                "projectId": project.as_ref().map(|record| &record.id),
+                "projectName": project.as_ref().map(|record| &record.name),
                 "title": title,
                 "priority": priority,
                 "startDate": start_date,
@@ -385,7 +390,7 @@ pub async fn todos_update_card(
             let previous_project_id = index["cards"][card_index]["projectId"]
                 .as_str()
                 .map(str::to_string);
-            let mut moved_attachments = None;
+            let original_card = payload.project_id.as_ref().map(|_| index["cards"][card_index].clone());
             let previous_column = index["cards"][card_index]["columnId"]
                 .as_str()
                 .unwrap_or("todo")
@@ -395,21 +400,13 @@ pub async fn todos_update_card(
             if let Some(title) = payload.title {
                 index["cards"][card_index]["title"] = json!(safe_todo_title(&title, "未命名待办"));
             }
-            if let Some(project_id) = payload.project_id {
-                let normalized_project_id = project_id.trim();
-                index["cards"][card_index]["projectId"] = if normalized_project_id.is_empty() {
-                    Value::Null
-                } else {
-                    json!(normalized_project_id)
-                };
-            }
-            if let Some(project_name) = payload.project_name {
-                let normalized_project_name = project_name.trim();
-                index["cards"][card_index]["projectName"] = if normalized_project_name.is_empty() {
-                    Value::Null
-                } else {
-                    json!(normalized_project_name.chars().take(80).collect::<String>())
-                };
+            if let Some(requested_id) = payload.project_id {
+                let target = resolve_active_card_project_in_workspace(&crate::local_db::open_workspace_db(&app)?, requested_id.as_deref())?;
+                let card = &mut index["cards"][card_index];
+                if card["projectId"].as_str() != target.as_ref().map(|project| project.id.as_str()) || card["projectName"].as_str() != target.as_ref().map(|project| project.name.as_str()) {
+                    card["projectId"] = json!(target.as_ref().map(|project| &project.id));
+                    card["projectName"] = json!(target.as_ref().map(|project| &project.name));
+                }
             }
             if let Some(raw_priority) = payload.priority.as_deref() {
                 let next_priority = parse_todo_priority_input(raw_priority)?;
@@ -540,6 +537,11 @@ pub async fn todos_update_card(
                 }
             }
             let next_content = payload.content;
+            if next_content.is_none() && original_card.as_ref() == Some(&index["cards"][card_index]) {
+                let counts = todo_counts(&index);
+                let state = todo_state_from_cache_or_disk(&app, store, &index, counts.clone())?;
+                return Ok((state, counts));
+            }
             let actor_id = current_actor_id(&app);
             let base_revision = index["cards"][card_index]["revision"].as_u64().unwrap_or(1);
             bump_card_revision(&mut index["cards"][card_index], &actor_id, &now);
@@ -558,15 +560,6 @@ pub async fn todos_update_card(
             let updated_card = index["cards"][card_index].clone();
             index["boards"][0]["updatedAt"] = json!(now);
 
-            let next_project_id = updated_card["projectId"].as_str().map(str::to_string);
-            if previous_project_id != next_project_id {
-                moved_attachments = move_project_card_attachments(
-                    &app,
-                    &payload.id,
-                    previous_project_id.as_deref(),
-                    next_project_id.as_deref(),
-                )?;
-            }
 
             let latest_content = if let Some(ref content) = next_content {
                 content.clone()
@@ -597,16 +590,8 @@ pub async fn todos_update_card(
                     }
                 }
             }
-            if next_content.is_some() {
-                if let Ok(mut cache) = store.content_cache.lock() {
-                    cache.insert(payload.id.clone(), latest_content.clone());
-                }
-            }
             if let Some(ref spawned) = spawned_card {
                 let spawned_id = spawned["id"].as_str().unwrap_or_default().to_string();
-                if let Ok(mut cache) = store.content_cache.lock() {
-                    cache.insert(spawned_id.clone(), latest_content.clone());
-                }
                 outbox_batch.push(OutboxBatchItem {
                     entity_kind: OutboxEntityKind::Card,
                     entity_id: spawned_id,
@@ -627,6 +612,15 @@ pub async fn todos_update_card(
                     ),
                 },
             );
+            let next_project_id = updated_card["projectId"].as_str().map(str::to_string);
+            let moved_attachments = if previous_project_id != next_project_id {
+                move_project_card_attachments(
+                    &app,
+                    &payload.id,
+                    previous_project_id.as_deref(),
+                    next_project_id.as_deref(),
+                )?
+            } else { None };
             let persist_result = if let Some(ref spawned) = spawned_card {
                 update_todo_card_with_spawned_and_outbox_in_db(
                     &app,
@@ -653,6 +647,12 @@ pub async fn todos_update_card(
                         "{err}; attachment directory restoration also failed: {rollback_err}"
                     )),
                 };
+            }
+            if let Ok(mut cache) = store.content_cache.lock() {
+                if next_content.is_some() { cache.insert(payload.id.clone(), latest_content.clone()); }
+                if let Some(spawned_id) = spawned_card.as_ref().and_then(|card| card["id"].as_str()) {
+                    cache.insert(spawned_id.to_string(), latest_content.clone());
+                }
             }
             if let Some(moved) = moved_attachments.as_ref() {
                 if let Err(err) = finish_project_card_attachment_move(moved) {
@@ -1022,6 +1022,25 @@ pub(super) fn emit_todo_counts(app: &AppHandle, counts: &Value) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_update_payload_distinguishes_omitted_null_and_named_targets() {
+        for (input, expected) in [
+            (json!({"id":"card", "projectName":"legacy"}), None),
+            (json!({"id":"card", "projectId":null}), Some(None)),
+            (
+                json!({"id":"card", "projectId":"target"}),
+                Some(Some("target".to_string())),
+            ),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<UpdateTodoCardPayload>(input)
+                    .unwrap()
+                    .project_id,
+                expected
+            );
+        }
+    }
 
     #[test]
     fn card_outbox_payload_includes_content_and_base_revision() {

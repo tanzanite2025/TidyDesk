@@ -8,6 +8,7 @@ export interface TodoProjectGroup {
   name: string;
   createdAt: string;
   updatedAt?: string;
+  deletedAt?: string | null;
 }
 
 export function toTodoProjectRecord(project: TodoProjectGroup): TodoProjectRecord {
@@ -90,39 +91,11 @@ export function saveTodoProjectGroups(storageScope: string, groups: TodoProjectG
   }
 }
 
-export function mergeTodoProjectGroupsWithCardProjects(
-  existingGroups: TodoProjectGroup[],
-  cards: TodoCard[]
+export function listOtherWorkspaceProjectsForTodoCardMove(
+  workspaceProjects: TodoProjectGroup[],
+  currentProjectId?: string | null
 ): TodoProjectGroup[] {
-  const cardProjectNames = new Map<string, { name: string; updatedAt: number }>();
-  for (const card of cards) {
-    if (card.deletedAt) continue;
-    const projectId = card.projectId?.trim();
-    const projectName = normalizeTodoProjectGroupName(card.projectName || '');
-    if (!projectId || !projectName) continue;
-
-    const updatedAt = Number(card.updatedAt) || 0;
-    const current = cardProjectNames.get(projectId);
-    if (!current || updatedAt >= current.updatedAt) {
-      cardProjectNames.set(projectId, { name: projectName, updatedAt });
-    }
-  }
-
-  const groups = [...existingGroups];
-  const knownIds = new Set(groups.map(group => group.id));
-  for (const card of cards) {
-    if (card.deletedAt) continue;
-    const projectId = card.projectId?.trim();
-    if (!projectId || knownIds.has(projectId)) continue;
-    const projectName = cardProjectNames.get(projectId)?.name || '未命名项目';
-    groups.push({
-      id: projectId,
-      name: projectName,
-      createdAt: card.createdAt || String(Date.now())
-    });
-    knownIds.add(projectId);
-  }
-  return groups;
+  return workspaceProjects.filter(project => !project.deletedAt && project.id !== currentProjectId);
 }
 
 export function cardBelongsToTodoProject(

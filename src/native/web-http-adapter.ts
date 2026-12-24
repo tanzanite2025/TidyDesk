@@ -1,5 +1,5 @@
 import type { QuickNote } from '../types/quick-note';
-import type { TodoCard, TodoCardComment, TodoState } from '../types/todo';
+import type { TodoCard, TodoCardComment, TodoProjectRecord, TodoState } from '../types/todo';
 import type { NativeCapabilities, NativeClient } from './types';
 import { createWebAccountsClient } from './web-http-auth';
 import { createWebHttpContext } from './web-http-context';
@@ -114,6 +114,8 @@ export function createWebHttpNativeClient(): NativeClient {
         nextCursor: string;
         cards: TodoCard[];
         removedCardIds: string[];
+        todoProjects?: TodoProjectRecord[];
+        removedTodoProjectIds?: string[];
         cardComments?: TodoCardComment[];
         removedCardCommentIds?: string[];
         quickNotes?: QuickNote[];
@@ -122,6 +124,8 @@ export function createWebHttpNativeClient(): NativeClient {
 
       ctx.recordSyncCursor(pulled.nextCursor);
       const state = await todosModule.applyPulledSync({
+        todoProjects: pulled.todoProjects,
+        removedTodoProjectIds: pulled.removedTodoProjectIds,
         cards: pulled.cards,
         removedCardIds: pulled.removedCardIds,
         cardComments: pulled.cardComments,

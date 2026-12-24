@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
@@ -20,6 +20,12 @@ import {
 } from 'lucide-react';
 import type { SnipOutputAction, SnipTargetKind } from '../../../types/tidydesk-api';
 import {
+  computeFloatingToolbarPosition,
+  SNIP_OVERLAY_EDGE_MARGIN,
+  type SnipRect,
+  type SnipViewportSize
+} from '../snipGeometry';
+import {
   ANNOTATION_COLORS,
   FONT_SIZE_PRESETS,
   MOSAIC_BLOCK_PRESETS,
@@ -29,8 +35,8 @@ import {
 } from '../annotations/types';
 
 interface SnipToolbarProps {
-  x: number;
-  y: number;
+  selection: SnipRect;
+  viewportSize: SnipViewportSize;
   activeTool: AnnotationTool;
   style: AnnotationStyle;
   canUndo: boolean;
@@ -65,8 +71,8 @@ const TOOL_ITEMS: readonly {
 
 /** Floating two-row screenshot annotation toolbar anchored cleanly to the active selection. */
 export const SnipToolbar: React.FC<SnipToolbarProps> = ({
-  x,
-  y,
+  selection,
+  viewportSize,
   activeTool,
   style,
   canUndo,
@@ -84,12 +90,33 @@ export const SnipToolbar: React.FC<SnipToolbarProps> = ({
 }) => {
   const showStyleBar = activeTool !== 'select';
   const showColorBar = activeTool !== 'mosaic' && activeTool !== 'select';
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [toolbarSize, setToolbarSize] = useState({ width: 0, height: 0 });
+
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return;
+
+    const measureToolbarSize = () => {
+      const { width, height } = toolbar.getBoundingClientRect();
+      setToolbarSize(previous => previous.width === width && previous.height === height
+        ? previous
+        : { width, height });
+    };
+    measureToolbarSize();
+    const observer = new ResizeObserver(measureToolbarSize);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, []);
+
+  const { x, y } = computeFloatingToolbarPosition(selection, toolbarSize, viewportSize);
 
   return (
     <div
+      ref={toolbarRef}
       data-testid="snip-floating-toolbar"
-      className="fixed z-30 flex flex-col gap-1.5 select-none"
-      style={{ left: x, top: y }}
+      className="fixed z-30 flex w-max select-none flex-col gap-1.5 whitespace-nowrap"
+      style={{ left: x, top: y, maxWidth: viewportSize.width - 2 * SNIP_OVERLAY_EDGE_MARGIN }}
       onMouseDown={e => {
         e.preventDefault();
         e.stopPropagation();
@@ -97,8 +124,8 @@ export const SnipToolbar: React.FC<SnipToolbarProps> = ({
       onDoubleClick={e => e.stopPropagation()}
     >
       {/* 主操作条：标注工具 + 撤销重做 + 输出动作 */}
-      <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-slate-950/92 px-2 py-1.5 shadow-2xl backdrop-blur-md">
-        <div className="flex items-center gap-0.5">
+      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/15 bg-slate-950/92 px-2 py-1.5 shadow-2xl backdrop-blur-md">
+        <div className="flex max-w-full flex-wrap items-center gap-0.5">
           {TOOL_ITEMS.map(({ id, label, Icon }) => {
             const active = activeTool === id;
             return (
@@ -157,7 +184,7 @@ export const SnipToolbar: React.FC<SnipToolbarProps> = ({
         <div className="mx-1 h-4 w-px bg-white/15" />
 
         {/* 多输出出口控制组 */}
-        <div className="flex items-center gap-1">
+        <div className="flex max-w-full flex-wrap items-center gap-1">
           <button
             type="button"
             title="另存为 PNG 文件"
@@ -233,7 +260,7 @@ export const SnipToolbar: React.FC<SnipToolbarProps> = ({
 
       {/* 子属性栏：颜色与粗细/字号/马赛克粒度 */}
       {showStyleBar && (
-        <div className="flex w-fit items-center gap-2 rounded-xl border border-white/12 bg-slate-950/90 px-2.5 py-1 shadow-xl backdrop-blur-md">
+        <div className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-xl border border-white/12 bg-slate-950/90 px-2.5 py-1 shadow-xl backdrop-blur-md">
           {showColorBar && (
             <div className="flex items-center gap-1.5">
               {ANNOTATION_COLORS.map(color => {

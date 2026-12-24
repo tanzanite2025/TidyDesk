@@ -6,8 +6,9 @@ import { SnipTextEditor } from './components/SnipTextEditor';
 import { SnipToolbar } from './components/SnipToolbar';
 import { useSnipSession } from './selection/useSnipSession';
 import {
-  computeFloatingToolbarPosition,
   logicalRectToPhysical,
+  SNIP_OVERLAY_EDGE_MARGIN,
+  SNIP_SIZE_BADGE_CLEARANCE,
   type ResizeHandle
 } from './snipGeometry';
 
@@ -148,20 +149,6 @@ export const SnipOverlayApp: React.FC = () => {
     return logicalRectToPhysical(selection, { width: vw, height: vh }, imgSize);
   }, [backdropElement, monitorMeta, selection, viewportSize]);
 
-  const toolbarPosition = useMemo(() => {
-    if (!selection) return null;
-    const estimatedWidth = targetKind === 'todo_card' ? 545 : 535;
-    const estimatedHeight = activeTool === 'select' ? 42 : 76;
-    return computeFloatingToolbarPosition(
-      selection,
-      {
-        width: estimatedWidth,
-        height: estimatedHeight
-      },
-      viewportSize
-    );
-  }, [activeTool, selection, targetKind, viewportSize]);
-
   const showCrosshair = !selection || phase === 'selecting' || phase === 'resizing';
   const showMagnifier =
     Boolean(backdropElement) &&
@@ -284,17 +271,6 @@ export const SnipOverlayApp: React.FC = () => {
               }
             }}
           >
-            {/* 选区物理分辨率与逻辑起点读数 */}
-            <div
-              className="pointer-events-none absolute left-0 flex items-center gap-1.5 rounded bg-slate-950/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-200 border border-white/15 shadow"
-              style={{ top: selection.y >= 28 ? -26 : 6, left: selection.y >= 28 ? 0 : 6 }}
-            >
-              <span>
-                {physicalSize ? `${physicalSize.width} × ${physicalSize.height}` : `${Math.round(selection.width)} × ${Math.round(selection.height)}`}
-              </span>
-              <span className="text-slate-400">px</span>
-            </div>
-
             {/* 8 方位拉伸锚点：拖拽标注工具激活期间亦保留可见，但只在非绘图拖拽时允许触发调整 */}
             {!isDraggingSelection &&
               !isCapturing &&
@@ -314,10 +290,24 @@ export const SnipOverlayApp: React.FC = () => {
               ))}
           </div>
 
-          {!isDraggingSelection && phase !== 'annotating' && phase !== 'moving_annotation' && toolbarPosition && (
+          <div
+            data-testid="snip-selection-size"
+            className="pointer-events-none absolute left-0 z-20 flex w-max items-center gap-1.5 whitespace-nowrap rounded border border-white/15 bg-slate-950/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-200 shadow"
+            style={{
+              top: Math.max(SNIP_OVERLAY_EDGE_MARGIN, selection.y - SNIP_SIZE_BADGE_CLEARANCE),
+              transform: `translateX(clamp(${SNIP_OVERLAY_EDGE_MARGIN}px, ${selection.x}px, calc(100vw - 100% - ${SNIP_OVERLAY_EDGE_MARGIN}px)))`
+            }}
+          >
+            <span>
+              {physicalSize ? `${physicalSize.width} × ${physicalSize.height}` : `${Math.round(selection.width)} × ${Math.round(selection.height)}`}
+            </span>
+            <span className="text-slate-400">px</span>
+          </div>
+
+          {!isDraggingSelection && phase !== 'annotating' && phase !== 'moving_annotation' && (
             <SnipToolbar
-              x={toolbarPosition.x}
-              y={toolbarPosition.y}
+              selection={selection}
+              viewportSize={viewportSize}
               activeTool={activeTool}
               style={style}
               canUndo={canUndo(history)}

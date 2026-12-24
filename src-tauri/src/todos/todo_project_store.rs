@@ -70,6 +70,30 @@ pub(super) fn read_todo_project_records(app: &AppHandle) -> Result<Vec<TodoProje
     Ok(projects)
 }
 
+pub(super) fn resolve_active_card_project_in_workspace(
+    connection: &rusqlite::Connection,
+    requested_id: Option<&str>,
+) -> Result<Option<TodoProjectRecord>, String> {
+    let Some(id) = requested_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let payload: Option<String> = connection
+        .query_row(
+            "SELECT payload_json FROM todo_projects WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| format!("读取目标项目失败: {err}"))?;
+    let unavailable = || "目标项目不存在、已删除或不属于当前工作区".to_string();
+    let project: TodoProjectRecord = serde_json::from_str(&payload.ok_or_else(unavailable)?)
+        .map_err(|err| format!("读取目标项目记录失败: {err}"))?;
+    if project.id != id || project.deleted_at.is_some() {
+        return Err(unavailable());
+    }
+    Ok(Some(project))
+}
+
 pub(super) fn todo_project_outbox_item(
     project: &TodoProjectRecord,
 ) -> Result<crate::sync::OutboxBatchItem, String> {
@@ -210,7 +234,8 @@ pub(super) fn apply_synced_todo_project_records(
         if unsynced_project_ids.contains(project_id) {
             continue;
         }
-        tx.execute("DELETE FROM todo_projects WHERE id = ?1", [project_id])
+        tx.execute("INSERT INTO todo_projects (id, updated_at, deleted_at, payload_json) VALUES (?1, ?2, ?2, '{}')
+            ON CONFLICT(id) DO UPDATE SET deleted_at = excluded.deleted_at", params![project_id, crate::timestamp_string()])
             .map_err(|err| format!("删除远端 TODO 项目记录失败: {err}"))?;
         did_change = true;
     }
@@ -218,4 +243,44 @@ pub(super) fn apply_synced_todo_project_records(
     tx.commit()
         .map_err(|err| format!("提交远端 TODO 项目合并事务失败: {err}"))?;
     Ok(did_change)
+}
+
+#[cfg(test)]
+mod project_assignment_tests {
+    use super::*;
+
+    #[test]
+    fn assignment_uses_active_workspace_record_and_rejects_missing_or_deleted_targets() {
+        let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch("CREATE TABLE todo_projects(id TEXT PRIMARY KEY, updated_at TEXT, deleted_at TEXT, payload_json TEXT)").unwrap();
+        let transaction = connection.transaction().unwrap();
+        let record = TodoProjectRecord {
+            id: "empty".into(),
+            name: "空项目".into(),
+            created_at: "1".into(),
+            updated_at: "1".into(),
+            deleted_at: None,
+        };
+        write_todo_project_in_transaction(&transaction, &record).unwrap();
+        transaction.commit().unwrap();
+        assert_eq!(
+            resolve_active_card_project_in_workspace(&connection, Some("empty")).unwrap(),
+            Some(record)
+        );
+        assert!(resolve_active_card_project_in_workspace(
+            &connection,
+            Some("other-workspace-project")
+        )
+        .is_err());
+        connection
+            .execute("UPDATE todo_projects SET deleted_at = '2'", [])
+            .unwrap();
+        assert!(resolve_active_card_project_in_workspace(&connection, Some("empty")).is_err());
+        for unassigned in [None, Some("")] {
+            assert_eq!(
+                resolve_active_card_project_in_workspace(&connection, unassigned).unwrap(),
+                None
+            );
+        }
+    }
 }

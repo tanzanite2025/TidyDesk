@@ -5,6 +5,8 @@ export type SnipViewportSize = { width: number; height: number };
 export type ResizeHandle = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
 
 export const MIN_SNIP_SIZE = 8;
+export const SNIP_OVERLAY_EDGE_MARGIN = 8;
+export const SNIP_SIZE_BADGE_CLEARANCE = 26;
 
 function resolveViewport(viewport?: SnipViewportSize): SnipViewportSize {
   if (viewport) return viewport;
@@ -177,7 +179,7 @@ export function computeFloatingToolbarPosition(
   gap = 10
 ): { x: number; y: number; placement: 'below' | 'above' | 'inside' } {
   const bounds = resolveViewport(viewport);
-  const edgeMargin = 8;
+  const edgeMargin = SNIP_OVERLAY_EDGE_MARGIN;
 
   const preferredX = selection.x + selection.width - toolbarSize.width;
   const x = Math.max(
@@ -185,12 +187,13 @@ export function computeFloatingToolbarPosition(
     Math.min(preferredX, Math.max(edgeMargin, bounds.width - toolbarSize.width - edgeMargin))
   );
 
-  const belowY = selection.y + selection.height + gap;
+  // A tiny selection at the top can end before its size badge does.
+  const belowY = Math.max(selection.y + selection.height, edgeMargin + SNIP_SIZE_BADGE_CLEARANCE) + gap;
   if (belowY + toolbarSize.height <= bounds.height - edgeMargin) {
     return { x, y: belowY, placement: 'below' };
   }
 
-  const aboveY = selection.y - toolbarSize.height - gap;
+  const aboveY = selection.y - SNIP_SIZE_BADGE_CLEARANCE - toolbarSize.height - gap;
   if (aboveY >= edgeMargin) {
     return { x, y: aboveY, placement: 'above' };
   }

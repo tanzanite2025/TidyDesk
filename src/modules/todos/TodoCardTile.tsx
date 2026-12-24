@@ -52,6 +52,7 @@ interface TodoCardTileProps {
   dropIndicator?: DropPlacement | null;
   quickAdvanceAlwaysVisible?: boolean;
   onSelect: () => void;
+  onContextMenu?: React.MouseEventHandler<HTMLDivElement>;
   onPointerDown?: React.PointerEventHandler<HTMLDivElement>;
   onQuickAdvance?: () => void;
   onMoveTop?: () => void;
@@ -71,6 +72,7 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
   dropIndicator = null,
   quickAdvanceAlwaysVisible = false,
   onSelect,
+  onContextMenu,
   onPointerDown,
   onQuickAdvance,
   onMoveTop,
@@ -127,6 +129,7 @@ export const TodoCardTile: React.FC<TodoCardTileProps> = ({
         draggable={false}
         aria-grabbed={isDragging}
         onPointerDown={onPointerDown}
+        onContextMenu={onContextMenu}
         onClick={onSelect}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') {

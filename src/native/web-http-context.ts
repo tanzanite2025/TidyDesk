@@ -6,6 +6,7 @@ import type {
   TodoCardComment,
   TodoCommentNotificationPayload,
   TodoCounts,
+  TodoProjectRecord,
   TodoState,
   TodoUnreadCommentSummary
 } from '../types/todo';
@@ -48,9 +49,12 @@ export interface WebHttpContext {
   markOutboxEntriesAcked: (acked: Array<{ entityKind?: string; entityId?: string }>) => MobileOutboxEntry[];
   clearOutboxEntries: () => void;
   persistScopeSnapshot: () => void;
+  commitCardsAndOfflineEntries: (cards: Map<string, TodoCard>, entries: MobileOutboxEntry[], acked?: Array<{ entityKind?: string; entityId?: string }>) => void;
   hydrateScopeFromOfflineStore: (scope: MobileWorkspaceScope) => void;
   wipeScopeOfflineData: (scope: MobileWorkspaceScope) => void;
   runSerializedSync: <T>(task: () => Promise<T>) => Promise<T>;
+  todoProjectsById: Map<string, TodoProjectRecord>;
+  projectListeners: Set<() => void>;
   cardsById: Map<string, TodoCard>;
   commentsByCardId: Map<string, TodoCardComment[]>;
   quickNotesById: Map<string, QuickNote>;
@@ -84,6 +88,8 @@ export function createWebHttpContext(): WebHttpContext {
     return next;
   };
 
+  const todoProjectsById = new Map<string, TodoProjectRecord>();
+  const projectListeners = new Set<() => void>();
   const cardsById = new Map<string, TodoCard>();
   const commentsByCardId = new Map<string, TodoCardComment[]>();
   const quickNotesById = new Map<string, QuickNote>();
@@ -129,7 +135,7 @@ export function createWebHttpContext(): WebHttpContext {
     return session;
   };
 
-  const persistScopeSnapshot = () => {
+  const persistScopeSnapshot = (cards = cardsById, entries = outboxEntries) => {
     const scope = getCurrentScope();
     if (!scope) return;
     const commentsObj: Record<string, TodoCardComment[]> = {};
@@ -138,16 +144,19 @@ export function createWebHttpContext(): WebHttpContext {
     }
     writeOfflineWorkspaceState(scope.userId, scope.workspaceId, {
       updatedAt: String(Date.now()),
-      cards: Array.from(cardsById.values()),
+      cards: Array.from(cards.values()),
+      todoProjects: Array.from(todoProjectsById.values()),
       commentsByCardId: commentsObj,
       quickNotes: Array.from(quickNotesById.values()),
-      outbox: outboxEntries
+      outbox: entries
     });
   };
 
   const hydrateScopeFromOfflineStore = (scope: MobileWorkspaceScope) => {
     const cached = readOfflineWorkspaceState(scope.userId, scope.workspaceId);
     cardsById.clear();
+    todoProjectsById.clear();
+    for (const project of cached.todoProjects || []) todoProjectsById.set(project.id, project);
     for (const card of cached.cards) {
       if (card?.id) cardsById.set(card.id, card);
     }
@@ -234,6 +243,7 @@ export function createWebHttpContext(): WebHttpContext {
     }
     blobUrlCache.clear();
     pendingBlobFetches.clear();
+    todoProjectsById.clear();
     cardsById.clear();
     commentsByCardId.clear();
     quickNotesById.clear();
@@ -279,11 +289,20 @@ export function createWebHttpContext(): WebHttpContext {
       persistScopeSnapshot();
     },
     persistScopeSnapshot,
+    commitCardsAndOfflineEntries: (cards, entries, acked = []) => {
+      const nextOutbox = entries.reduce(coalesceOutboxEntries, removeAckedOutboxEntries(outboxEntries, acked));
+      persistScopeSnapshot(cards, nextOutbox);
+      cardsById.clear();
+      for (const [id, card] of cards) cardsById.set(id, card);
+      outboxEntries = nextOutbox;
+    },
     hydrateScopeFromOfflineStore,
     wipeScopeOfflineData: scope => {
       clearOfflineWorkspaceState(scope.userId, scope.workspaceId);
     },
     runSerializedSync,
+    todoProjectsById,
+    projectListeners,
     cardsById,
     commentsByCardId,
     quickNotesById,

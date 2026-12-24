@@ -36,7 +36,7 @@ export function createWebAccountsClient(
     endpoint: string;
     workspaceId: string;
     token: string;
-  }): Promise<AccountSessionSnapshot> => {
+  }): Promise<AccountSessionSnapshot> => ctx.runSerializedSync(async () => {
     const prevScope = ctx.getCurrentScope();
     assertCanSwitchTargetScope({
       currentScope: prevScope,
@@ -98,7 +98,7 @@ export function createWebAccountsClient(
     for (const cb of ctx.sessionListeners) cb(snap);
     sse.start();
     return snap;
-  };
+  });
 
   return {
     getSession: async () => ctx.toSessionSnapshot(ctx.getSession()),
@@ -347,7 +347,7 @@ export function createWebAccountsClient(
       if (!data.invite) throw new Error('[CRITICAL] 服务端未返回已撤销的邀请码信息');
       return data.invite;
     },
-    logoutToLocal: async (keepLocalContinuity = true) => {
+    logoutToLocal: (keepLocalContinuity = true) => ctx.runSerializedSync(async () => {
       const prev = ctx.getSession();
       const prevScope = ctx.getCurrentScope();
       sse.stop();
@@ -374,7 +374,7 @@ export function createWebAccountsClient(
       const snap = ctx.toSessionSnapshot(null);
       for (const cb of ctx.sessionListeners) cb(snap);
       return snap;
-    },
+    }),
     importLocalTodos: async () => ({ importedCards: 0 }),
     onSessionChanged: cb => {
       ctx.sessionListeners.add(cb);

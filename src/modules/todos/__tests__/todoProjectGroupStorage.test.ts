@@ -3,7 +3,7 @@ import type { TodoCard } from '../../../types/todo';
 import {
   DEFAULT_UNASSIGNED_TASK_GROUP_NAME,
   loadUnassignedTaskGroupName,
-  mergeTodoProjectGroupsWithCardProjects,
+  listOtherWorkspaceProjectsForTodoCardMove,
   saveUnassignedTaskGroupName,
   type TodoProjectGroup
 } from '../todoProjectGroupStorage';
@@ -43,67 +43,22 @@ describe('todo project group storage', () => {
     );
   });
 
-  it('keeps the saved project name authoritative when task snapshots have older metadata', () => {
-    const savedProjects: TodoProjectGroup[] = [
-      { id: 'project-1', name: '旧项目名', createdAt: '100' }
-    ];
-    const cards = [
-      makeCard({
-        id: 'newest-card',
-        projectId: 'project-1',
-        projectName: '新项目名',
-        updatedAt: '300'
-      }),
-      makeCard({
-        id: 'older-card',
-        projectId: 'project-1',
-        projectName: '旧项目名',
-        updatedAt: '200'
-      }),
-      makeCard({
-        id: 'deleted-card',
-        projectId: 'project-1',
-        projectName: '删除前的名称',
-        updatedAt: '500',
-        deletedAt: '600'
-      })
-    ];
+  const projects: TodoProjectGroup[] = [
+    { id: 'current', name: '当前项目', createdAt: '1' },
+    { id: 'empty', name: '名称来自记录', createdAt: '1' },
+    { id: 'removed', name: '已删除', createdAt: '1', deletedAt: '2' }
+  ];
 
-    expect(mergeTodoProjectGroupsWithCardProjects(savedProjects, cards)[0].name).toBe('旧项目名');
+  it('excludes the current project and tombstones but includes empty projects', () => {
+    expect(listOtherWorkspaceProjectsForTodoCardMove(projects, 'current')).toEqual([projects[1]]);
   });
 
-  it('keeps a recent local rename visible while task name updates are pending', () => {
-    const savedProjects: TodoProjectGroup[] = [
-      { id: 'project-1', name: '新项目名', createdAt: '100', updatedAt: '400' }
-    ];
-    const cards = [
-      makeCard({
-        id: 'pending-card',
-        projectId: 'project-1',
-        projectName: '旧项目名',
-        updatedAt: '300'
-      })
-    ];
-
-    expect(mergeTodoProjectGroupsWithCardProjects(savedProjects, cards)[0].name).toBe('新项目名');
+  it('offers all active projects for an unassigned card', () => {
+    expect(listOtherWorkspaceProjectsForTodoCardMove(projects, null)).toEqual(projects.slice(0, 2));
   });
 
-  it('keeps empty saved projects and discovers project names from synced cards', () => {
-    const savedProjects: TodoProjectGroup[] = [
-      { id: 'empty-project', name: '空项目', createdAt: '100' }
-    ];
-    const cards = [
-      makeCard({
-        id: 'synced-card',
-        projectId: 'synced-project',
-        projectName: '同步项目',
-        updatedAt: '200'
-      })
-    ];
-
-    expect(mergeTodoProjectGroupsWithCardProjects(savedProjects, cards)).toEqual([
-      savedProjects[0],
-      { id: 'synced-project', name: '同步项目', createdAt: '100' }
-    ]);
+  it('never constructs an option from a stale card snapshot', () => {
+    const staleCard = makeCard({ projectId: 'unknown', projectName: '旧快照' });
+    expect(listOtherWorkspaceProjectsForTodoCardMove([], staleCard.projectId)).toEqual([]);
   });
 });

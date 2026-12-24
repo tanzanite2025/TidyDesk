@@ -11,6 +11,7 @@ import type {
   TodoCard,
   TodoCardComment,
   TodoCommentNotificationPayload,
+  TodoProjectRecord,
   TodoState,
   TodoSubtask,
   TodoUnreadCommentSummary,
@@ -44,11 +45,13 @@ import {
   findFallbackCoverId,
   summarizeMarkdown
 } from './web-http-helpers';
-import { createHttpStatusError, isTransientSyncError } from './web-offline-store';
+import { createHttpStatusError, isSameWorkspaceScope, isTransientSyncError, type MobileOutboxEntry } from './web-offline-store';
 
 export interface WebTodosModule {
   client: NativeTodosClient;
   applyPulledSync: (params: {
+    todoProjects?: TodoProjectRecord[];
+    removedTodoProjectIds?: string[];
     cards?: TodoCard[];
     removedCardIds?: string[];
     cardComments?: TodoCardComment[];
@@ -71,6 +74,13 @@ export function createWebTodosModule(
       throw createHttpStatusError('登录凭证已失效或被吊销，请重新登录 (401)', 401);
     }
     throw createHttpStatusError(message, res.status);
+  };
+  const resolveWorkspaceCardProject = (requestedId: string | null | undefined) => {
+    const projectId = requestedId?.trim() || null;
+    if (!projectId) return { projectId: null, projectName: null };
+    const project = ctx.todoProjectsById.get(projectId);
+    if (!project || project.deletedAt) throw new Error('目标项目不存在、已删除或不属于当前工作区');
+    return { projectId: project.id, projectName: project.name };
   };
   const resolveAuthorizedBlobUrl = async (
     kind: 'thumb' | 'original' | 'file',
@@ -393,12 +403,15 @@ export function createWebTodosModule(
     }
   };
 
-  const applyPulledSync = async (params: {
-    cards?: TodoCard[];
-    removedCardIds?: string[];
-    cardComments?: TodoCardComment[];
-    removedCardCommentIds?: string[];
-  }): Promise<TodoState> => {
+  const applyPulledSync = async (params: Parameters<WebTodosModule['applyPulledSync']>[0]): Promise<TodoState> => {
+    if (params.todoProjects) {
+      ctx.todoProjectsById.clear();
+      for (const project of params.todoProjects) {
+        if (!project.deletedAt) ctx.todoProjectsById.set(project.id, project);
+      }
+    }
+    for (const removedId of params.removedTodoProjectIds || []) ctx.todoProjectsById.delete(removedId);
+    for (const notify of ctx.projectListeners) notify();
     ctx.cardsById.clear();
     for (const card of params.cards || []) {
       ctx.cardsById.set(card.id, card);
@@ -439,89 +452,89 @@ export function createWebTodosModule(
     hadPulledCommentsOnce = false;
   };
 
-  const pushCardMutationsBatch = (
-    items: Array<{ card: TodoCard; operation?: 'upsert' | 'delete' }>
-  ): Promise<TodoState> =>
-    ctx.runSerializedSync(async () => {
-      ctx.requireActiveOrDetachedScope();
-      if (items.length === 0) {
-        return buildTodoStateSnapshot();
-      }
-      const active = ctx.getSession();
-      const normalizedItems = items.map(item => {
-        const operation = item.operation ?? 'upsert';
-        return {
-          card: item.card,
-          operation,
-          payload: {
-            ...item.card,
-            baseRevision: item.card.revision ?? 0
-          }
-        };
-      });
-
-      const commitLocal = async (queueOffline: boolean, mergedCards: TodoCard[] = []) => {
-        const mergedMap = new Map(mergedCards.map(mc => [mc.id, mc]));
-        for (const item of normalizedItems) {
-          if (item.operation === 'delete') {
-            ctx.cardsById.delete(item.card.id);
-          } else {
-            ctx.cardsById.set(item.card.id, mergedMap.get(item.card.id) || item.card);
-          }
-          if (queueOffline) {
-            ctx.enqueueOfflineMutation({
-              entityKind: 'card',
-              entityId: item.card.id,
-              operation: item.operation,
-              payload: item.payload,
-              updatedAt: item.card.updatedAt || String(Date.now())
-            });
-          }
+  type CardMutation = { card: TodoCard; operation?: 'upsert' | 'delete' };
+  const runMutationInCurrentWorkspace = <Result,>(mutate: () => Promise<Result>) => {
+    const scope = ctx.requireActiveOrDetachedScope();
+    return ctx.runSerializedSync(() => {
+      if (!isSameWorkspaceScope(scope, ctx.getCurrentScope())) throw new Error('工作区已切换，请重新操作');
+      return mutate();
+    });
+  };
+  const commitCardMutationsUnlocked = async (items: CardMutation[]): Promise<TodoState> => {
+    if (items.length === 0) {
+      return buildTodoStateSnapshot();
+    }
+    const active = ctx.getSession();
+    const normalizedItems = items.map(item => {
+      const operation = item.operation ?? 'upsert';
+      return {
+        card: item.card,
+        operation,
+        payload: {
+          ...item.card,
+          baseRevision: item.card.revision ?? 0
         }
-        if (!queueOffline) {
-          ctx.persistScopeSnapshot();
-        }
-        const state = await buildTodoStateSnapshot();
-        emitState(state);
-        return state;
       };
+    });
 
-      if (!active) {
+    const commitLocal = async (queueOffline: boolean, mergedCards: TodoCard[] = [], acked: Array<{ entityKind?: string; entityId?: string }> = []) => {
+      const mergedMap = new Map(mergedCards.map(card => [card.id, card]));
+      const nextCards = new Map(ctx.cardsById);
+      const entries: MobileOutboxEntry[] = [];
+      for (const item of normalizedItems) {
+        if (item.operation === 'delete') nextCards.delete(item.card.id);
+        else nextCards.set(item.card.id, mergedMap.get(item.card.id) || item.card);
+        if (queueOffline) entries.push({
+          entityKind: 'card', entityId: item.card.id, operation: item.operation,
+          payload: item.payload, updatedAt: item.card.updatedAt || String(Date.now())
+        });
+      }
+      ctx.commitCardsAndOfflineEntries(nextCards, entries, acked);
+      const state = await buildTodoStateSnapshot();
+      emitState(state);
+      return state;
+    };
+
+    if (!active) {
+      return commitLocal(true);
+    }
+
+    try {
+      const res = await fetch(`${active.serverEndpoint}/api/v1/sync/push`, {
+        method: 'POST',
+        headers: ctx.authHeaders(active, 'application/json'),
+        body: JSON.stringify({
+          workspaceId: ctx.resolveWorkspaceId(active),
+          entries: normalizedItems.map(item => ({
+            entityKind: 'card',
+            entityId: item.card.id,
+            operation: item.operation,
+            payload: item.payload
+          }))
+        })
+      });
+      if (!res.ok) {
+        handleUnauthorizedResponse(res, `提交云端变更失败 (${res.status})`);
+      }
+      const pushed = (await res.json()) as {
+        nextCursor?: string;
+        mergedCards?: TodoCard[];
+        acked?: Array<{ entityKind?: string; entityId?: string }>;
+      };
+      if (pushed.nextCursor) {
+        ctx.recordSyncCursor(pushed.nextCursor);
+      }
+      return commitLocal(false, pushed.mergedCards, pushed.acked);
+    } catch (err) {
+      if (isTransientSyncError(err)) {
         return commitLocal(true);
       }
+      throw err;
+    }
+  };
 
-      try {
-        const res = await fetch(`${active.serverEndpoint}/api/v1/sync/push`, {
-          method: 'POST',
-          headers: ctx.authHeaders(active, 'application/json'),
-          body: JSON.stringify({
-            workspaceId: ctx.resolveWorkspaceId(active),
-            entries: normalizedItems.map(item => ({
-              entityKind: 'card',
-              entityId: item.card.id,
-              operation: item.operation,
-              payload: item.payload
-            }))
-          })
-        });
-        if (!res.ok) {
-          handleUnauthorizedResponse(res, `提交云端变更失败 (${res.status})`);
-        }
-        const pushed = (await res.json()) as {
-          nextCursor?: string;
-          mergedCards?: TodoCard[];
-        };
-        if (pushed.nextCursor) {
-          ctx.recordSyncCursor(pushed.nextCursor);
-        }
-        return commitLocal(false, pushed.mergedCards || []);
-      } catch (err) {
-        if (isTransientSyncError(err)) {
-          return commitLocal(true);
-        }
-        throw err;
-      }
-    });
+  const pushCardMutationsBatch = (items: CardMutation[]) =>
+    runMutationInCurrentWorkspace(() => commitCardMutationsUnlocked(items));
 
   const pushCardMutation = (
     card: TodoCard,
@@ -600,6 +613,11 @@ export function createWebTodosModule(
   };
 
   const client: NativeTodosClient = {
+    listProjects: async () => Array.from(ctx.todoProjectsById.values()),
+    onProjectsUpdated: callback => {
+      ctx.projectListeners.add(callback);
+      return () => ctx.projectListeners.delete(callback);
+    },
     readState: () => pullLatest(),
     getCounts: async () => computeTodoCounts(Array.from(ctx.cardsById.values())),
     createCard: async (payload: CreateTodoCardInput) => {
@@ -627,8 +645,7 @@ export function createWebTodosModule(
         id: createUuid(),
         boardId: DEFAULT_MOBILE_BOARD.id,
         columnId: colId,
-        projectId: payload.projectId?.trim() || null,
-        projectName: payload.projectName?.trim() || null,
+        ...resolveWorkspaceCardProject(payload.projectId),
         title: (payload.title || '').trim() || '新待办',
         priority: normalizeTodoPriority(payload.priority),
         startDate,
@@ -665,10 +682,15 @@ export function createWebTodosModule(
       };
       return pushCardMutation(card, 'upsert');
     },
-    updateCard: async (payload: UpdateTodoCardInput) => {
+    updateCard: (payload: UpdateTodoCardInput) => runMutationInCurrentWorkspace(async () => {
       const existing = ctx.cardsById.get(payload.id);
       if (!existing) throw new Error('Todo card not found');
       const now = String(Date.now());
+      const projectChange: Pick<TodoCard, 'projectId' | 'projectName'> = payload.projectId === undefined ? {} : resolveWorkspaceCardProject(payload.projectId);
+      if (payload.projectId !== undefined && Object.entries(payload).every(([key, value]) => value === undefined || ['id', 'projectId', 'projectName'].includes(key))) {
+        if ((existing.projectId ?? null) === projectChange.projectId && (existing.projectName ?? null) === projectChange.projectName) return buildTodoStateSnapshot();
+        return commitCardMutationsUnlocked([{ card: { ...existing, ...projectChange, updatedAt: now } }]);
+      }
       const existingSubs = existing.subtasks || [];
       let nextSubs: TodoSubtask[] | undefined;
       if (payload.subtasks) {
@@ -741,14 +763,7 @@ export function createWebTodosModule(
         title: payload.title !== undefined ? payload.title.trim() || '未命名待办' : existing.title,
         content: payload.content !== undefined ? payload.content : existing.content,
         columnId: payload.columnId ?? existing.columnId,
-        projectId:
-          payload.projectId !== undefined
-            ? payload.projectId?.trim() || null
-            : (existing.projectId ?? null),
-        projectName:
-          payload.projectName !== undefined
-            ? payload.projectName?.trim() || null
-            : (existing.projectName ?? null),
+        ...projectChange,
         priority: payload.priority !== undefined
           ? normalizeTodoPriority(payload.priority)
           : normalizeTodoPriority(existing.priority),
@@ -776,13 +791,13 @@ export function createWebTodosModule(
       };
       const { updated: finalCard, spawned } = maybeBuildRecurringSpawn(existing, updated, now);
       if (spawned) {
-        return pushCardMutationsBatch([
+        return commitCardMutationsUnlocked([
           { card: finalCard, operation: 'upsert' },
           { card: spawned, operation: 'upsert' }
         ]);
       }
-      return pushCardMutation(finalCard, 'upsert');
-    },
+      return commitCardMutationsUnlocked([{ card: finalCard }]);
+    }),
     archiveDoneCards: async () => {
       const doneTargets = Array.from(ctx.cardsById.values()).filter(
         card => !card.deletedAt && !card.archived && card.columnId === 'done'

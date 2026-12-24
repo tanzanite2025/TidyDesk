@@ -6,9 +6,13 @@ import {
   resolveQuickAdvanceTarget,
   type DropPlacement
 } from './ordering';
+import { TodoCardProjectMoveContextMenu } from './TodoCardProjectMoveContextMenu';
+import type { TodoProjectGroup } from './todoProjectGroupStorage';
 import { TodoCardTile } from './TodoCardTile';
 
 interface TodoKanbanBoardProps {
+  projects: TodoProjectGroup[];
+  changeTodoCardProject: (cardId: string, targetProjectId: string | null) => Promise<boolean>;
   columns: TodoColumn[];
   cards: TodoCard[];
   cardsByColumn: Record<string, TodoCard[]>;
@@ -94,6 +98,8 @@ function columnAccent(columnId: string) {
  * Three-column Kanban board view extracted from TodoPanel to cleanly decouple layout from Gantt view.
  */
 export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
+  projects,
+  changeTodoCardProject,
   columns,
   cards,
   cardsByColumn,
@@ -107,6 +113,9 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
   onMoveCard,
   onArchiveDoneColumn
 }) => {
+  const [projectMenu, setProjectMenu] = useState<{ cardId: string; x: number; y: number } | null>(null);
+  const closeProjectMenu = React.useCallback(() => setProjectMenu(null), []);
+  const projectMenuCard = projectMenu && cards.find(card => card.id === projectMenu.cardId);
   const [pointerGesture, setPointerGesture] = useState<KanbanPointerGesture | null>(null);
   const [dropTarget, setDropTarget] = useState<KanbanDropTarget | null>(null);
   const pointerGestureRef = useRef<KanbanPointerGesture | null>(null);
@@ -248,6 +257,15 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
       data-todo-kanban-board
       className="mx-auto grid min-h-full w-full max-w-[1680px] grid-cols-3 gap-3.5"
     >
+      {projectMenu && projectMenuCard && (
+        <TodoCardProjectMoveContextMenu
+          currentProjectId={projectMenuCard.projectId} projects={projects} anchor={projectMenu}
+          onClose={closeProjectMenu} onMove={targetProjectId => {
+            closeProjectMenu();
+            void changeTodoCardProject(projectMenuCard.id, targetProjectId);
+          }}
+        />
+      )}
       {columns.map(column => {
         const columnCards = filteredCardsByColumn[column.id] || [];
         const rawColumnCount = (projectScopedCardsByColumn[column.id] || []).length;
@@ -308,6 +326,10 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
                         card.id === pointerGesture?.cardId &&
                         pointerGesture.hasMovedBeyondThreshold
                       }
+                      onContextMenu={event => {
+                        event.preventDefault();
+                        setProjectMenu({ cardId: card.id, x: event.clientX, y: event.clientY });
+                      }}
                       pointerDragEnabled
                       onPointerDown={event => handleCardPointerDown(event, card.id)}
                       dropIndicator={cardDropIndicator}
