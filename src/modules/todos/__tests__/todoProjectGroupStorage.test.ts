@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TodoCard } from '../../../types/todo';
 import {
-  DEFAULT_UNASSIGNED_TASK_GROUP_NAME,
-  loadUnassignedTaskGroupName,
+  finishLegacyDefaultTodoProjectImport,
   listOtherWorkspaceProjectsForTodoCardMove,
-  saveUnassignedTaskGroupName,
+  readLegacyNamedDefaultTodoProject,
+  resolveTodoCardProjectId,
+  WORKSPACE_DEFAULT_TODO_PROJECT_ID,
   type TodoProjectGroup
 } from '../todoProjectGroupStorage';
 
@@ -27,20 +28,32 @@ function makeCard(overrides: Partial<TodoCard>): TodoCard {
 }
 
 describe('todo project group storage', () => {
-  it('saves custom names for unassigned tasks separately by workspace', () => {
+  it('imports the old sidebar name as a workspace project with a stable selectable ID', () => {
     const storedNames = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => storedNames.get(key) || null,
-      setItem: (key: string, value: string) => storedNames.set(key, value)
+      setItem: (key: string, value: string) => storedNames.set(key, value),
+      removeItem: (key: string) => storedNames.delete(key)
     });
 
-    expect(saveUnassignedTaskGroupName('account:user-a:workspace-a', '  临时 任务  ')).toBe(
-      '临时 任务'
-    );
-    expect(loadUnassignedTaskGroupName('account:user-a:workspace-a')).toBe('临时 任务');
-    expect(loadUnassignedTaskGroupName('account:user-a:workspace-b')).toBe(
-      DEFAULT_UNASSIGNED_TASK_GROUP_NAME
-    );
+    localStorage.setItem('tidydesk_todo_unassigned_task_group_name_v1:account:user-a:workspace-a', '  First project  ');
+    const imported = readLegacyNamedDefaultTodoProject('account:user-a:workspace-a')!;
+    expect(imported).toMatchObject({ name: 'First project', id: WORKSPACE_DEFAULT_TODO_PROJECT_ID });
+    expect(readLegacyNamedDefaultTodoProject('account:user-a:workspace-b')).toBeNull();
+    const renamed = { ...imported, name: 'Second name' };
+    const otherProject = { ...imported, id: 'another-id' };
+    for (const project of [imported, renamed]) {
+      for (const card of [makeCard({}), makeCard({ projectId: null }), makeCard({ projectId: '' })]) {
+        expect(resolveTodoCardProjectId(card, project.id)).toBe(project.id);
+      }
+      expect(resolveTodoCardProjectId(makeCard({ projectId: otherProject.id }), project.id)).toBe(otherProject.id);
+      expect(resolveTodoCardProjectId(makeCard({ projectAssignmentCleared: true }), project.id)).toBeNull();
+      expect(listOtherWorkspaceProjectsForTodoCardMove([project, otherProject], otherProject.id)).toEqual([project]);
+    }
+    expect(resolveTodoCardProjectId(makeCard({ projectName: 'First project' }), null)).toBeNull();
+    finishLegacyDefaultTodoProjectImport('account:user-a:workspace-a', renamed.id);
+    expect(readLegacyNamedDefaultTodoProject('account:user-a:workspace-a')).toBeNull();
+    expect(localStorage.getItem('tidydesk_todo_project_selection_v1:account:user-a:workspace-a')).toBe(renamed.id);
   });
 
   const projects: TodoProjectGroup[] = [

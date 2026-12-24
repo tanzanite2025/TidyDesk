@@ -69,7 +69,7 @@ import { TodoCameraModal } from './TodoCameraModal';
 import { clearCommentDraftCache, TodoCommentsSection } from './TodoCommentsSection';
 import { TodoDueDatePopover } from './TodoDueDatePopover';
 import { TodoSubtasksSection } from './TodoSubtasksSection';
-import type { TodoProjectGroup } from './todoProjectGroupStorage';
+import { resolveTodoCardProjectId, WORKSPACE_DEFAULT_TODO_PROJECT_ID, type TodoProjectGroup } from './todoProjectGroupStorage';
 
 type EditorMode = 'write' | 'preview';
 
@@ -684,6 +684,9 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
   }, [detailCard, mode, selectedCardSummary]);
 
   const canSaveTaskDetails = !!activeCard && detailCard?.id === activeCard.id && !isLoadingDetail;
+  const selectedProjectId = mode === 'detail' && selectedCardSummary
+    ? resolveTodoCardProjectId(selectedCardSummary, projectGroups.find(project => project.id === WORKSPACE_DEFAULT_TODO_PROJECT_ID)?.id ?? null)
+    : projectId;
 
   useEffect(() => {
     if (mode !== 'detail' || cameraTarget || documentPreviewAttachment) return;
@@ -1249,7 +1252,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
             <label className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-500">
               <FolderKanban size={11} className="text-sky-600" />
               <select
-                value={(mode === 'detail' ? selectedCardSummary?.projectId : projectId) || ''}
+                value={selectedProjectId || ''}
                 disabled={isChangingProject || (mode === 'detail' && !activeCard)}
                 onChange={event => void commitProjectSelection(event.target.value)}
                 className="max-w-36 bg-transparent text-[10px] font-semibold text-slate-700 outline-none"

@@ -32,6 +32,7 @@ import {
 } from '../modules/todos/dueAndAssignee';
 import { resolveDocumentMimeType } from '../modules/todos/mediaUtils';
 import { normalizeTodoTags } from '../modules/todos/tagsAndFilter';
+import { WORKSPACE_DEFAULT_TODO_PROJECT_ID } from '../modules/todos/todoProjectGroupStorage';
 import type { NativeTodosClient } from './types';
 import type { WebHttpContext } from './web-http-context';
 import {
@@ -77,10 +78,10 @@ export function createWebTodosModule(
   };
   const resolveWorkspaceCardProject = (requestedId: string | null | undefined) => {
     const projectId = requestedId?.trim() || null;
-    if (!projectId) return { projectId: null, projectName: null };
+    if (!projectId) return { projectId: null, projectName: null, projectAssignmentCleared: ctx.todoProjectsById.has(WORKSPACE_DEFAULT_TODO_PROJECT_ID) };
     const project = ctx.todoProjectsById.get(projectId);
     if (!project || project.deletedAt) throw new Error('目标项目不存在、已删除或不属于当前工作区');
-    return { projectId: project.id, projectName: project.name };
+    return { projectId: project.id, projectName: project.name, projectAssignmentCleared: false };
   };
   const resolveAuthorizedBlobUrl = async (
     kind: 'thumb' | 'original' | 'file',
@@ -572,6 +573,7 @@ export function createWebTodosModule(
       columnId: 'todo',
       projectId: nextCard.projectId ?? null,
       projectName: nextCard.projectName ?? null,
+      projectAssignmentCleared: nextCard.projectAssignmentCleared,
       title: nextCard.title,
       priority: normalizeTodoPriority(nextCard.priority),
       startDate: nextStartDate,
@@ -686,9 +688,9 @@ export function createWebTodosModule(
       const existing = ctx.cardsById.get(payload.id);
       if (!existing) throw new Error('Todo card not found');
       const now = String(Date.now());
-      const projectChange: Pick<TodoCard, 'projectId' | 'projectName'> = payload.projectId === undefined ? {} : resolveWorkspaceCardProject(payload.projectId);
+      const projectChange: Pick<TodoCard, 'projectId' | 'projectName' | 'projectAssignmentCleared'> = payload.projectId === undefined ? {} : resolveWorkspaceCardProject(payload.projectId);
       if (payload.projectId !== undefined && Object.entries(payload).every(([key, value]) => value === undefined || ['id', 'projectId', 'projectName'].includes(key))) {
-        if ((existing.projectId ?? null) === projectChange.projectId && (existing.projectName ?? null) === projectChange.projectName) return buildTodoStateSnapshot();
+        if ((existing.projectId ?? null) === projectChange.projectId && (existing.projectName ?? null) === projectChange.projectName && Boolean(existing.projectAssignmentCleared) === projectChange.projectAssignmentCleared) return buildTodoStateSnapshot();
         return commitCardMutationsUnlocked([{ card: { ...existing, ...projectChange, updatedAt: now } }]);
       }
       const existingSubs = existing.subtasks || [];

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Loader2, Plus, RefreshCw, X } from 'lucide-react';
 import { TodoProvider, useTodos } from '../../context/TodoContext';
 import { nativeClient } from '../../native/native-client';
+import type { AccountSessionSnapshot } from '../../types/todo';
 import { clearCommentDraftCache } from './TodoCommentsSection';
 import { TodoArchiveDrawer } from './TodoArchiveDrawer';
 import { TodoCardModal } from './TodoCardModal';
@@ -29,15 +30,16 @@ import {
   type TodoFilterCriteria
 } from './tagsAndFilter';
 import {
-  cardBelongsToTodoProject,
+  resolveTodoCardProjectId,
   createTodoProjectGroupId,
   DEFAULT_UNASSIGNED_TASK_GROUP_NAME,
-  loadUnassignedTaskGroupName,
+  finishLegacyDefaultTodoProjectImport,
+  readLegacyNamedDefaultTodoProject,
   loadTodoProjectGroups,
   normalizeTodoProjectGroupName,
   saveTodoProjectGroups,
   toTodoProjectRecord,
-  saveUnassignedTaskGroupName,
+  WORKSPACE_DEFAULT_TODO_PROJECT_ID,
   TODO_UNGROUPED_PROJECT_SELECTION,
   type TodoProjectGroup,
   type TodoProjectSelection
@@ -78,11 +80,9 @@ const TodoPanelInner: React.FC = () => {
   const [filterCriteria, setFilterCriteria] = useState<TodoFilterCriteria>(EMPTY_TODO_FILTER);
   const [isProjectScopeReady, setIsProjectScopeReady] = useState(!nativeClient.isAvailable());
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [projectGroupScope, setProjectGroupScope] = useState('local:default');
   const [todoProjectGroups, setTodoProjectGroups] = useState<TodoProjectGroup[]>([]);
-  const [unassignedTaskGroupName, setUnassignedTaskGroupName] = useState(
-    DEFAULT_UNASSIGNED_TASK_GROUP_NAME
-  );
+  const [loadedProjectScope, setLoadedProjectScope] = useState<string | null>(null);
   const [selectedProjectSelection, setSelectedProjectSelection] = useState<TodoProjectSelection>('');
   const [showArchiveDrawer, setShowArchiveDrawer] = useState(false);
   const [isArchivingDone, setIsArchivingDone] = useState(false);
@@ -93,9 +93,6 @@ const TodoPanelInner: React.FC = () => {
   const prepareUpdateFlushRef = useRef<(() => Promise<void>) | null>(null);
 
   const preferenceScope = activeUserId ? `account:${activeUserId}` : 'local:default';
-  const projectGroupScope = activeUserId
-    ? `account:${activeUserId}:${activeWorkspaceId || 'default'}`
-    : 'local:default';
 
   useEffect(() => {
     setViewPreference(loadTodoBoardViewPreference(preferenceScope));
@@ -106,7 +103,7 @@ const TodoPanelInner: React.FC = () => {
     let disposed = false;
     setTodoProjectGroups([]);
     const savedProjects = loadTodoProjectGroups(projectGroupScope);
-    setUnassignedTaskGroupName(loadUnassignedTaskGroupName(projectGroupScope));
+    const legacyDefaultProject = readLegacyNamedDefaultTodoProject(projectGroupScope);
     const savedSelection = (() => {
       try {
         const selection = localStorage.getItem(
@@ -122,7 +119,8 @@ const TodoPanelInner: React.FC = () => {
       if (!nativeClient.todos.listProjects) {
         if (disposed) return;
         setTodoProjectGroups(savedProjects);
-        setSelectedProjectSelection(savedSelection || savedProjects[0]?.id || '');
+        setSelectedProjectSelection(savedSelection || savedProjects[0]?.id || TODO_UNGROUPED_PROJECT_SELECTION);
+        setLoadedProjectScope(projectGroupScope);
         return;
       }
 
@@ -130,11 +128,11 @@ const TodoPanelInner: React.FC = () => {
         let projects = await nativeClient.todos.listProjects();
         if (disposed) return;
         const knownIds = new Set(projects.map(project => project.id));
-        const legacyProjects = savedProjects
+        const legacyProjects = [...savedProjects, ...(legacyDefaultProject ? [legacyDefaultProject] : [])]
           .filter(project => !knownIds.has(project.id))
           .map(toTodoProjectRecord);
         if (legacyProjects.length > 0 && nativeClient.todos.importProjects) {
-          await nativeClient.todos.importProjects(legacyProjects);
+          await nativeClient.todos.importProjects(legacyProjects, projectGroupScope);
           projects = await nativeClient.todos.listProjects();
         }
         if (disposed) return;
@@ -145,13 +143,22 @@ const TodoPanelInner: React.FC = () => {
           updatedAt: project.updatedAt
         }));
         setTodoProjectGroups(nextProjects);
-        setSelectedProjectSelection(
+        const selection =
           savedSelection &&
           (savedSelection === TODO_UNGROUPED_PROJECT_SELECTION ||
             nextProjects.some(project => project.id === savedSelection))
             ? savedSelection
-            : nextProjects[0]?.id || TODO_UNGROUPED_PROJECT_SELECTION
-        );
+            : nextProjects[0]?.id || TODO_UNGROUPED_PROJECT_SELECTION;
+        const restoreNamedDefault = legacyDefaultProject &&
+          (!savedSelection || savedSelection === TODO_UNGROUPED_PROJECT_SELECTION) &&
+          nextProjects.some(project => project.id === WORKSPACE_DEFAULT_TODO_PROJECT_ID);
+        const restoredSelection = restoreNamedDefault
+          ? WORKSPACE_DEFAULT_TODO_PROJECT_ID : selection;
+        setSelectedProjectSelection(restoredSelection);
+        if (legacyDefaultProject) {
+          finishLegacyDefaultTodoProjectImport(projectGroupScope, restoredSelection);
+        }
+        setLoadedProjectScope(projectGroupScope);
       } catch (error) {
         if (disposed) return;
         setTodoProjectGroups([]);
@@ -191,6 +198,11 @@ const TodoPanelInner: React.FC = () => {
   }, [projectGroupScope]);
 
   const visibleTodoProjectGroups = todoProjectGroups;
+  const workspaceDefaultProjectId = todoProjectGroups.find(project => project.id === WORKSPACE_DEFAULT_TODO_PROJECT_ID)?.id ?? null;
+  const getCardProjectSelection = useCallback(
+    (card: (typeof cards)[number]) => resolveTodoCardProjectId(card, workspaceDefaultProjectId) ?? TODO_UNGROUPED_PROJECT_SELECTION,
+    [workspaceDefaultProjectId]
+  );
 
   useEffect(() => {
     if (!nativeClient.todos.ensureProjectDirectory) return;
@@ -207,20 +219,17 @@ const TodoPanelInner: React.FC = () => {
   const boardTitle = board?.title || '待办';
   const selectedBoardTitle = selectedProject
     ? `${boardTitle} · ${selectedProject.name}`
-    : `${boardTitle} · ${unassignedTaskGroupName}`;
+    : `${boardTitle} · ${DEFAULT_UNASSIGNED_TASK_GROUP_NAME}`;
 
   const projectCardCounts = useMemo(() => {
     const activeCards = cards.filter(card => !card.archived && !card.deletedAt);
     const counts: Record<string, number> = { [TODO_UNGROUPED_PROJECT_SELECTION]: 0 };
     for (const card of activeCards) {
-      if (card.projectId) {
-        counts[card.projectId] = (counts[card.projectId] || 0) + 1;
-      } else {
-        counts[TODO_UNGROUPED_PROJECT_SELECTION] += 1;
-      }
+      const project = getCardProjectSelection(card);
+      counts[project] = (counts[project] || 0) + 1;
     }
     return counts;
-  }, [cards]);
+  }, [cards, getCardProjectSelection]);
 
   const selectTodoProject = (projectSelection: TodoProjectSelection) => {
     setSelectedProjectSelection(projectSelection);
@@ -235,7 +244,7 @@ const TodoPanelInner: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isLoading || !board) return;
+    if (isLoading || !board || loadedProjectScope !== projectGroupScope) return;
 
     const selectionIsAvailable =
       selectedProjectSelection === TODO_UNGROUPED_PROJECT_SELECTION ||
@@ -252,7 +261,7 @@ const TodoPanelInner: React.FC = () => {
     } catch {
       // Keep the first project selected in the current window when local storage is unavailable.
     }
-  }, [board, isLoading, projectGroupScope, selectedProjectSelection, visibleTodoProjectGroups]);
+  }, [board, isLoading, loadedProjectScope, projectGroupScope, selectedProjectSelection, visibleTodoProjectGroups]);
 
   const createTodoProjectGroup = async (rawProjectName: string) => {
     const projectName = normalizeTodoProjectGroupName(rawProjectName);
@@ -266,7 +275,7 @@ const TodoPanelInner: React.FC = () => {
     };
     try {
       const nextProject = nativeClient.todos.upsertProject
-        ? await nativeClient.todos.upsertProject(toTodoProjectRecord(draftProject))
+        ? await nativeClient.todos.upsertProject(toTodoProjectRecord(draftProject), projectGroupScope)
         : draftProject;
       const nextGroups = [...todoProjectGroups, nextProject];
       setTodoProjectGroups(nextGroups);
@@ -288,12 +297,11 @@ const TodoPanelInner: React.FC = () => {
     const projectName = normalizeTodoProjectGroupName(rawProjectName);
     if (!projectName) return false;
 
-    if (projectId === TODO_UNGROUPED_PROJECT_SELECTION) {
-      setUnassignedTaskGroupName(saveUnassignedTaskGroupName(projectGroupScope, projectName));
-      return true;
-    }
-
-    const project = visibleTodoProjectGroups.find(item => item.id === projectId);
+    const namingDefaultProject = projectId === TODO_UNGROUPED_PROJECT_SELECTION;
+    if (namingDefaultProject && (workspaceDefaultProjectId || projectName === DEFAULT_UNASSIGNED_TASK_GROUP_NAME)) return true;
+    const project = namingDefaultProject
+      ? { id: WORKSPACE_DEFAULT_TODO_PROJECT_ID, name: projectName, createdAt: String(Date.now()) }
+      : visibleTodoProjectGroups.find(item => item.id === projectId);
     if (!project) return false;
 
     clearError();
@@ -305,14 +313,17 @@ const TodoPanelInner: React.FC = () => {
     const updatedProject = { ...project, name: projectName, updatedAt };
     try {
       const savedProject = nativeClient.todos.upsertProject
-        ? await nativeClient.todos.upsertProject(toTodoProjectRecord(updatedProject))
+        ? await nativeClient.todos.upsertProject(toTodoProjectRecord(updatedProject), projectGroupScope)
         : updatedProject;
-      const nextGroups = todoProjectGroups.some(item => item.id === projectId)
-        ? todoProjectGroups.map(item => item.id === projectId ? savedProject : item)
+      const nextGroups = todoProjectGroups.some(item => item.id === savedProject.id)
+        ? todoProjectGroups.map(item => item.id === savedProject.id ? savedProject : item)
         : [...todoProjectGroups, savedProject];
       setTodoProjectGroups(nextGroups);
       if (!nativeClient.todos.upsertProject) {
         saveTodoProjectGroups(projectGroupScope, nextGroups);
+      }
+      if (selectedProjectSelection === TODO_UNGROUPED_PROJECT_SELECTION && namingDefaultProject) {
+        selectTodoProject(savedProject.id);
       }
       setBoardNotice(null);
       return true;
@@ -336,9 +347,9 @@ const TodoPanelInner: React.FC = () => {
   const availableTags = useMemo(
     () =>
       collectBoardTags(
-        cards.filter(card => cardBelongsToTodoProject(card, selectedProjectSelection))
+        cards.filter(card => getCardProjectSelection(card) === selectedProjectSelection)
       ),
-    [cards, selectedProjectSelection]
+    [cards, getCardProjectSelection, selectedProjectSelection]
   );
 
   const projectScopedCardsByColumn = useMemo(() => {
@@ -346,11 +357,11 @@ const TodoPanelInner: React.FC = () => {
     const projectCards: Record<string, typeof cards> = {};
     for (const column of board.columns) {
       projectCards[column.id] = (cardsByColumn[column.id] || []).filter(card =>
-        cardBelongsToTodoProject(card, selectedProjectSelection)
+        getCardProjectSelection(card) === selectedProjectSelection
       );
     }
     return projectCards;
-  }, [board, cardsByColumn, selectedProjectSelection]);
+  }, [board, cardsByColumn, getCardProjectSelection, selectedProjectSelection]);
 
   const selectedProjectCounts = useMemo(() => {
     const done = (projectScopedCardsByColumn.done || []).length;
@@ -432,18 +443,23 @@ const TodoPanelInner: React.FC = () => {
 
   useEffect(() => {
     if (!nativeClient.isAvailable()) return undefined;
+    let acceptInitialSession = true;
+    const applyTodoProjectSession = (snap: AccountSessionSnapshot) => {
+      const user = snap.activeUserId || snap.detachedUserId;
+      const workspace = snap.activeUserId ? snap.workspaceId : snap.detachedWorkspaceId;
+      setProjectGroupScope(user ? `account:${user}:${workspace || 'default'}` : 'local:default');
+      setActiveUserId(snap.activeUserId);
+      setIsProjectScopeReady(true);
+    };
     void nativeClient.accounts
       .getSession()
       .then(snap => {
-        setIsProjectScopeReady(true);
-        setActiveUserId(snap.authMode === 'account' ? snap.activeUserId : null);
-        setActiveWorkspaceId(snap.authMode === 'account' ? snap.workspaceId : null);
+        if (acceptInitialSession) applyTodoProjectSession(snap);
       })
       .catch(() => undefined);
     const unsubSession = nativeClient.accounts.onSessionChanged(snap => {
-      setIsProjectScopeReady(true);
-      setActiveUserId(snap.authMode === 'account' ? snap.activeUserId : null);
-      setActiveWorkspaceId(snap.authMode === 'account' ? snap.workspaceId : null);
+      acceptInitialSession = false;
+      applyTodoProjectSession(snap);
       clearCommentDraftCache();
       setSelectedCardId(null);
       setCreateModalColumnId(null);
@@ -467,6 +483,7 @@ const TodoPanelInner: React.FC = () => {
       }
     });
     return () => {
+      acceptInitialSession = false;
       unsubSession?.();
       unsubFocus();
       unsubPrepareUpdate?.();
@@ -504,9 +521,9 @@ const TodoPanelInner: React.FC = () => {
 
   const handleArchiveDoneColumn = (rawColumnCount: number) => {
     const projectDoneCards = (cardsByColumn.done || []).filter(card =>
-      cardBelongsToTodoProject(card, selectedProjectSelection)
+      getCardProjectSelection(card) === selectedProjectSelection
     );
-    const projectLabel = selectedProject?.name || unassignedTaskGroupName;
+    const projectLabel = selectedProject?.name || DEFAULT_UNASSIGNED_TASK_GROUP_NAME;
     if (
       !confirm(
         `确认将「${projectLabel}」的「已完成」列中的 ${rawColumnCount} 项任务全部归档？\n归档后可在顶部归档图标随时查看或恢复。`
@@ -697,7 +714,7 @@ const TodoPanelInner: React.FC = () => {
               projects={visibleTodoProjectGroups}
               selectedProjectSelection={selectedProjectSelection}
               projectCardCounts={projectCardCounts}
-              unassignedTaskGroupName={unassignedTaskGroupName}
+              canNameDefaultProject={!workspaceDefaultProjectId}
               onSelectProject={selectTodoProject}
               onCreateProject={createTodoProjectGroup}
               onRenameProject={renameTodoProjectGroup}
@@ -731,6 +748,7 @@ const TodoPanelInner: React.FC = () => {
               <TodoKanbanBoard
                 key={projectGroupScope}
                 projects={visibleTodoProjectGroups}
+                workspaceDefaultProjectId={workspaceDefaultProjectId}
                 changeTodoCardProject={changeTodoCardProject}
                 columns={board.columns}
                 cards={cards}

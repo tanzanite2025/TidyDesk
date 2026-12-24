@@ -84,8 +84,8 @@ export interface NativeTodosClient {
   getCardDetail: (cardId: string) => Promise<TodoCard>;
   ensureProjectDirectory?: (projectId: string) => Promise<void>;
   listProjects?: () => Promise<TodoProjectRecord[]>;
-  upsertProject?: (project: TodoProjectRecord) => Promise<TodoProjectRecord>;
-  importProjects?: (projects: TodoProjectRecord[]) => Promise<TodoProjectRecord[]>;
+  upsertProject?: (project: TodoProjectRecord, expectedScope?: string) => Promise<TodoProjectRecord>;
+  importProjects?: (projects: TodoProjectRecord[], expectedScope?: string) => Promise<TodoProjectRecord[]>;
   onProjectsUpdated?: (callback: () => void) => (() => void) | undefined;
   addAttachmentBytes: (payload: AddTodoAttachmentBytesInput) => Promise<TodoState>;
   pickAndAddAttachment: (cardId: string, subtaskId?: string | null) => Promise<PickTodoAttachmentResult>;

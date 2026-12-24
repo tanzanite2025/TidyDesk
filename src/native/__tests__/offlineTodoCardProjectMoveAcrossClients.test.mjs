@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createSyncServer } from '../../../server/src/index.mjs';
 import { createWebHttpNativeClient } from '../web-http-adapter';
 import { makeScopeStorageKey, readOfflineWorkspaceState } from '../web-offline-store';
+import { WORKSPACE_DEFAULT_TODO_PROJECT_ID, resolveTodoCardProjectId } from '../../modules/todos/todoProjectGroupStorage';
 
 function createDeviceStorage() {
   const values = new Map();
@@ -110,6 +111,21 @@ it('moves offline into an empty project, recovers after restart, downloads the s
     expect((await receiver.todos.getCardDetail('card')).projectId).toBe(project.id);
     await receiver.todos.updateCard({ id: 'card', projectId: null });
     expect((await receiver.todos.readState()).cards[0]).toMatchObject({ id: 'card', projectId: null, projectName: null, position: '0042' });
+    const namedDefault = { ...project, id: WORKSPACE_DEFAULT_TODO_PROJECT_ID, name: 'Default project' };
+    const publishDefaultProjectName = nextProject => requestSyncFixture('/api/v1/sync/push', { entries: [
+      { entityKind: 'todoProject', entityId: nextProject.id, operation: 'upsert', payload: nextProject }
+    ] });
+    await publishDefaultProjectName(namedDefault);
+    const legacyCard = (await receiver.todos.readState()).cards[0];
+    expect(resolveTodoCardProjectId(legacyCard, (await receiver.todos.listProjects())[0].id)).toBe(namedDefault.id);
+    await publishDefaultProjectName({ ...namedDefault, name: 'Renamed again', updatedAt: String(Date.now()) });
+    expect((await receiver.todos.readState()).cards[0]).toEqual(legacyCard);
+    expect(await receiver.todos.listProjects()).toMatchObject([{ id: namedDefault.id, name: 'Renamed again' }]);
+    const cleared = (await receiver.todos.updateCard({ id: card.id, projectId: null })).cards[0];
+    expect(cleared.projectAssignmentCleared).toBe(true);
+    expect(resolveTodoCardProjectId(cleared, namedDefault.id)).toBeNull();
+    const reassigned = (await receiver.todos.updateCard({ id: card.id, projectId: namedDefault.id })).cards[0];
+    expect(reassigned).toMatchObject({ projectId: namedDefault.id, projectName: 'Renamed again', projectAssignmentCleared: false });
   } finally {
     await new Promise(resolve => server.close(resolve));
     await store.close?.();

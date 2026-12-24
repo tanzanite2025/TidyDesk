@@ -442,6 +442,7 @@ pub(super) fn build_recurring_followup_card(
         "columnId": "todo",
         "projectId": source.get("projectId").cloned().unwrap_or(Value::Null),
         "projectName": source.get("projectName").cloned().unwrap_or(Value::Null),
+        "projectAssignmentCleared": source["projectAssignmentCleared"].as_bool().unwrap_or(false),
         "title": source["title"],
         "priority": normalize_stored_priority(source["priority"].as_str()),
         "startDate": next_start_date.map(|v| json!(v)).unwrap_or(Value::Null),

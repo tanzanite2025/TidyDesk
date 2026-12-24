@@ -22,7 +22,9 @@ use super::store::{
     update_todo_card_with_spawned_and_outbox_in_db, update_todo_card_with_spawned_in_db,
     update_todo_cards_batch_in_db, with_todo_store_lock, TodoStoreState,
 };
-use super::todo_project_store::resolve_active_card_project_in_workspace;
+use super::todo_project_store::{
+    resolve_active_card_project_in_workspace, workspace_has_named_default_todo_project,
+};
 use crate::accounts::{current_actor_id, is_account_sync_active};
 use crate::sync::{enqueue_outbox_batch, OutboxBatchItem, OutboxEntityKind, OutboxOperation};
 use serde_json::{json, Value};
@@ -219,10 +221,13 @@ pub async fn todos_create_card(
                 .column_id
                 .filter(|value| todo_column_ids(&index).contains(value))
                 .unwrap_or_else(|| "todo".to_string());
+            let connection = crate::local_db::open_workspace_db(&app)?;
             let project = resolve_active_card_project_in_workspace(
-                &crate::local_db::open_workspace_db(&app)?,
+                &connection,
                 payload.project_id.as_deref(),
             )?;
+            let explicitly_unassigned =
+                project.is_none() && workspace_has_named_default_todo_project(&connection)?;
             let card_id = create_todo_id("card");
             let actor_id = current_actor_id(&app);
             let priority = payload
@@ -275,6 +280,7 @@ pub async fn todos_create_card(
                 "columnId": column_id,
                 "projectId": project.as_ref().map(|record| &record.id),
                 "projectName": project.as_ref().map(|record| &record.name),
+                "projectAssignmentCleared": explicitly_unassigned,
                 "title": title,
                 "priority": priority,
                 "startDate": start_date,
@@ -401,8 +407,13 @@ pub async fn todos_update_card(
                 index["cards"][card_index]["title"] = json!(safe_todo_title(&title, "未命名待办"));
             }
             if let Some(requested_id) = payload.project_id {
-                let target = resolve_active_card_project_in_workspace(&crate::local_db::open_workspace_db(&app)?, requested_id.as_deref())?;
+                let connection = crate::local_db::open_workspace_db(&app)?;
+                let target = resolve_active_card_project_in_workspace(&connection, requested_id.as_deref())?;
                 let card = &mut index["cards"][card_index];
+                let explicitly_unassigned = target.is_none() && workspace_has_named_default_todo_project(&connection)?;
+                if card["projectAssignmentCleared"].as_bool().unwrap_or(false) != explicitly_unassigned {
+                    card["projectAssignmentCleared"] = json!(explicitly_unassigned);
+                }
                 if card["projectId"].as_str() != target.as_ref().map(|project| project.id.as_str()) || card["projectName"].as_str() != target.as_ref().map(|project| project.name.as_str()) {
                     card["projectId"] = json!(target.as_ref().map(|project| &project.id));
                     card["projectName"] = json!(target.as_ref().map(|project| &project.name));

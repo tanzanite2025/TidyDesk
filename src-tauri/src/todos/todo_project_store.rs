@@ -4,6 +4,21 @@ use serde_json::Value;
 use std::collections::HashSet;
 use tauri::AppHandle;
 
+// Shared with WORKSPACE_DEFAULT_TODO_PROJECT_ID in todoProjectGroupStorage.ts.
+const WORKSPACE_DEFAULT_TODO_PROJECT_ID: &str = "workspace-default-todo-project";
+
+pub(super) fn workspace_has_named_default_todo_project(
+    connection: &rusqlite::Connection,
+) -> Result<bool, String> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM todo_projects WHERE id = ?1 AND deleted_at IS NULL)",
+            [WORKSPACE_DEFAULT_TODO_PROJECT_ID],
+            |row| row.get(0),
+        )
+        .map_err(|err| format!("读取工作区默认项目失败: {err}"))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TodoProjectRecord {

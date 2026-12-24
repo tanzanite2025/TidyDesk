@@ -1,6 +1,8 @@
 import type { TodoCard, TodoProjectRecord } from '../../types/todo';
 
 export const TODO_UNGROUPED_PROJECT_SELECTION = '__ungrouped_projects__';
+// Each workspace has its own project registry. This ID survives renames and sync.
+export const WORKSPACE_DEFAULT_TODO_PROJECT_ID = 'workspace-default-todo-project';
 export const DEFAULT_UNASSIGNED_TASK_GROUP_NAME = '未归属任务';
 
 export interface TodoProjectGroup {
@@ -29,30 +31,24 @@ export function normalizeTodoProjectGroupName(rawName: string): string {
   return rawName.trim().replace(/\s+/g, ' ').slice(0, 80);
 }
 
-export function loadUnassignedTaskGroupName(storageScope: string): string {
-  if (typeof localStorage === 'undefined') return DEFAULT_UNASSIGNED_TASK_GROUP_NAME;
-
+export function readLegacyNamedDefaultTodoProject(storageScope: string): TodoProjectRecord | null {
   try {
-    const storageKey = `${TODO_UNASSIGNED_TASK_GROUP_NAME_STORAGE_KEY_PREFIX}${storageScope}`;
-    const savedName = normalizeTodoProjectGroupName(localStorage.getItem(storageKey) || '');
-    return savedName || DEFAULT_UNASSIGNED_TASK_GROUP_NAME;
+    const name = normalizeTodoProjectGroupName(localStorage.getItem(`${TODO_UNASSIGNED_TASK_GROUP_NAME_STORAGE_KEY_PREFIX}${storageScope}`) || '');
+    if (!name || name === DEFAULT_UNASSIGNED_TASK_GROUP_NAME) return null;
+    // Legacy preferences have no timestamp. A newer synced rename must win.
+    return { id: WORKSPACE_DEFAULT_TODO_PROJECT_ID, name, createdAt: '1', updatedAt: '1' };
   } catch {
-    return DEFAULT_UNASSIGNED_TASK_GROUP_NAME;
+    return null;
   }
 }
 
-export function saveUnassignedTaskGroupName(storageScope: string, rawName: string): string {
-  const savedName = normalizeTodoProjectGroupName(rawName) || DEFAULT_UNASSIGNED_TASK_GROUP_NAME;
-  if (typeof localStorage === 'undefined') return savedName;
-
+export function finishLegacyDefaultTodoProjectImport(storageScope: string, selection: TodoProjectSelection): void {
   try {
-    const storageKey = `${TODO_UNASSIGNED_TASK_GROUP_NAME_STORAGE_KEY_PREFIX}${storageScope}`;
-    localStorage.setItem(storageKey, savedName);
+    localStorage.setItem(`tidydesk_todo_project_selection_v1:${storageScope}`, selection);
+    localStorage.removeItem(`${TODO_UNASSIGNED_TASK_GROUP_NAME_STORAGE_KEY_PREFIX}${storageScope}`);
   } catch {
-    // Keep the renamed label active in memory when local storage is unavailable.
+    // Importing an existing project ID again preserves its synced record.
   }
-
-  return savedName;
 }
 
 export function createTodoProjectGroupId(): string {
@@ -98,12 +94,9 @@ export function listOtherWorkspaceProjectsForTodoCardMove(
   return workspaceProjects.filter(project => !project.deletedAt && project.id !== currentProjectId);
 }
 
-export function cardBelongsToTodoProject(
-  card: TodoCard,
-  projectSelection: TodoProjectSelection
-): boolean {
-  if (projectSelection === TODO_UNGROUPED_PROJECT_SELECTION) {
-    return !card.projectId || card.projectId.trim().length === 0;
-  }
-  return card.projectId === projectSelection;
+export function resolveTodoCardProjectId(
+  card: Pick<TodoCard, 'projectId' | 'projectAssignmentCleared'>,
+  workspaceDefaultProjectId: string | null
+): string | null {
+  return card.projectId?.trim() || (card.projectAssignmentCleared ? null : workspaceDefaultProjectId);
 }

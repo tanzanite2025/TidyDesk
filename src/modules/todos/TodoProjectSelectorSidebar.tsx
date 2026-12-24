@@ -4,13 +4,13 @@ import type {
   TodoProjectGroup,
   TodoProjectSelection
 } from './todoProjectGroupStorage';
-import { TODO_UNGROUPED_PROJECT_SELECTION } from './todoProjectGroupStorage';
+import { DEFAULT_UNASSIGNED_TASK_GROUP_NAME, TODO_UNGROUPED_PROJECT_SELECTION } from './todoProjectGroupStorage';
 
 interface TodoProjectSelectorSidebarProps {
   projects: TodoProjectGroup[];
   selectedProjectSelection: TodoProjectSelection;
   projectCardCounts: Record<string, number>;
-  unassignedTaskGroupName: string;
+  canNameDefaultProject: boolean;
   onSelectProject: (projectSelection: TodoProjectSelection) => void;
   onCreateProject: (projectName: string) => void;
   onRenameProject: (projectId: string, projectName: string) => Promise<boolean>;
@@ -20,7 +20,7 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
   projects,
   selectedProjectSelection,
   projectCardCounts,
-  unassignedTaskGroupName,
+  canNameDefaultProject,
   onSelectProject,
   onCreateProject,
   onRenameProject
@@ -71,7 +71,7 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
     ...(projectCardCounts[TODO_UNGROUPED_PROJECT_SELECTION] > 0
       ? [{
           id: TODO_UNGROUPED_PROJECT_SELECTION,
-          name: unassignedTaskGroupName,
+          name: DEFAULT_UNASSIGNED_TASK_GROUP_NAME,
           count: projectCardCounts[TODO_UNGROUPED_PROJECT_SELECTION]
         }]
       : []),
@@ -220,7 +220,7 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
                     </span>
                     {isActive && <Check size={12} className="shrink-0" />}
                   </button>
-                  <button
+                  {(project.id !== TODO_UNGROUPED_PROJECT_SELECTION || canNameDefaultProject) && <button
                     type="button"
                     onClick={() => beginRenameProject(project.id, project.name)}
                     className="rounded-md p-1 text-slate-300 hover:bg-sky-50 hover:text-sky-600"
@@ -228,7 +228,7 @@ export const TodoProjectSelectorSidebar: React.FC<TodoProjectSelectorSidebarProp
                     aria-label={`重命名${project.id === TODO_UNGROUPED_PROJECT_SELECTION ? '任务分组' : '项目'} ${project.name}`}
                   >
                     <Pencil size={12} />
-                  </button>
+                  </button>}
                 </>
               )}
             </div>

@@ -131,10 +131,10 @@ export function createTauriNativeClient(): NativeClient {
       ensureProjectDirectory: (projectId: string) =>
         invoke<void>('todos_ensure_project_directory', { projectId }),
       listProjects: () => invoke<TodoProjectRecord[]>('todos_list_projects'),
-      upsertProject: (project: TodoProjectRecord) =>
-        invoke<TodoProjectRecord>('todos_upsert_project', { project }),
-      importProjects: (projects: TodoProjectRecord[]) =>
-        invoke<TodoProjectRecord[]>('todos_import_projects', { projects }),
+      upsertProject: (project, expectedScope) =>
+        invoke<TodoProjectRecord>('todos_upsert_project', { project, expectedScope }),
+      importProjects: (projects, expectedScope) =>
+        invoke<TodoProjectRecord[]>('todos_import_projects', { projects, expectedScope }),
       onProjectsUpdated: callback => onTauriEvent<void>('todos:projects-updated', callback),
       addAttachmentBytes: payload => invoke<TodoState>('todos_add_attachment_bytes', { payload }),
       pickAndAddAttachment: (cardId: string, subtaskId?: string | null) =>

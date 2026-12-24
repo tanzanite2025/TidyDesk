@@ -7,11 +7,12 @@ import {
   type DropPlacement
 } from './ordering';
 import { TodoCardProjectMoveContextMenu } from './TodoCardProjectMoveContextMenu';
-import type { TodoProjectGroup } from './todoProjectGroupStorage';
+import { resolveTodoCardProjectId, type TodoProjectGroup } from './todoProjectGroupStorage';
 import { TodoCardTile } from './TodoCardTile';
 
 interface TodoKanbanBoardProps {
   projects: TodoProjectGroup[];
+  workspaceDefaultProjectId: string | null;
   changeTodoCardProject: (cardId: string, targetProjectId: string | null) => Promise<boolean>;
   columns: TodoColumn[];
   cards: TodoCard[];
@@ -99,6 +100,7 @@ function columnAccent(columnId: string) {
  */
 export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
   projects,
+  workspaceDefaultProjectId,
   changeTodoCardProject,
   columns,
   cards,
@@ -259,7 +261,7 @@ export const TodoKanbanBoard: React.FC<TodoKanbanBoardProps> = ({
     >
       {projectMenu && projectMenuCard && (
         <TodoCardProjectMoveContextMenu
-          currentProjectId={projectMenuCard.projectId} projects={projects} anchor={projectMenu}
+          currentProjectId={resolveTodoCardProjectId(projectMenuCard, workspaceDefaultProjectId)} projects={projects} anchor={projectMenu}
           onClose={closeProjectMenu} onMove={targetProjectId => {
             closeProjectMenu();
             void changeTodoCardProject(projectMenuCard.id, targetProjectId);

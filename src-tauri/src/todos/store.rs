@@ -901,6 +901,9 @@ fn build_card_projection_base(card: &Value, content: &str) -> (Value, Vec<Value>
         "id": card["id"],
         "boardId": card["boardId"],
         "columnId": card["columnId"],
+        "projectId": card["projectId"],
+        "projectName": card["projectName"],
+        "projectAssignmentCleared": card["projectAssignmentCleared"].as_bool().unwrap_or(false),
         "title": card["title"],
         "priority": normalize_stored_priority(card["priority"].as_str()),
         "startDate": card.get("startDate").cloned().unwrap_or(Value::Null),
@@ -1501,6 +1504,30 @@ mod tests {
         assert_eq!(two_preview[0]["id"], json!("a4"));
         assert_eq!(two_preview[1]["id"], json!("a1"));
         assert_eq!(two_extra, 3);
+    }
+
+    #[test]
+    fn board_and_detail_return_the_stored_project_identity_and_explicit_unassignment() {
+        let metrics = super::super::comment_commands::CardCommentBadgeMetrics::default();
+        for stored in [
+            json!({"id": "assigned", "projectId": "project-42", "projectName": "First name"}),
+            json!({"id": "legacy"}),
+            json!({"id": "cleared", "projectId": null, "projectAssignmentCleared": true}),
+        ] {
+            for view in [
+                enrich_card_summary_view(&stored, "", &metrics),
+                enrich_card_detail_view(&stored, String::new(), &metrics),
+            ] {
+                assert_eq!(view["projectId"], stored["projectId"]);
+                assert_eq!(view["projectName"], stored["projectName"]);
+                assert_eq!(
+                    view["projectAssignmentCleared"],
+                    stored["projectAssignmentCleared"]
+                        .as_bool()
+                        .unwrap_or(false)
+                );
+            }
+        }
     }
 
     #[test]

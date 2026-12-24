@@ -93,6 +93,8 @@ export interface TodoCard {
   columnId: string;
   projectId?: string | null;
   projectName?: string | null;
+  /** An explicit clear opts this card out of the legacy default project. */
+  projectAssignmentCleared?: boolean;
   title: string;
   priority?: TodoPriority;
   startDate?: string | null;
