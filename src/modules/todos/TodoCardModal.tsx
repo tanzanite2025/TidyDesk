@@ -1216,7 +1216,9 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
       className="fixed inset-0 z-30 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-sm"
       onDragOver={preventExternalFileDrop}
       onDrop={preventExternalFileDrop}
-      onClick={() => void handleRequestClose()}
+      onClick={event => {
+        if (event.target === event.currentTarget) void handleRequestClose();
+      }}
       onKeyDown={event => {
         if (event.key === 'Escape' && !cameraTarget) {
           void handleRequestClose();
@@ -1845,6 +1847,7 @@ export const TodoCardModal: React.FC<TodoCardModalProps> = ({
       {cameraTarget && activeCard && (
         <TodoCameraModal
           isUploading={isUploadingAttachment}
+          uploadError={contextError}
           onCapture={(fileName, bytes) =>
             addAttachmentBytes({
               cardId: activeCard.id,

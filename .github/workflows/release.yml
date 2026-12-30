@@ -149,47 +149,36 @@ jobs:
           npm --prefix mobile-android ci
           npm run mobile:sync
 
-      - name: Prepare Android signing keystore
+      - name: Build Android APK with the permanent release key
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TIDYDESK_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TIDYDESK_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TIDYDESK_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          KEYSTORE_PATH="/tmp/tidydesk-android-release.jks"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
-            echo "TIDYDESK_ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-            echo "TIDYDESK_ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "TIDYDESK_ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "TIDYDESK_ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
-          else
-            echo "::notice::ANDROID_KEYSTORE_BASE64 not configured; generating ephemeral release signing key for installable APK"
-            keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -alias tidydesk \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass tidydesk-release -keypass tidydesk-release \
-              -dname "CN=TidyDesk,OU=Mobile,O=TidyDesk,C=CN"
-            echo "TIDYDESK_ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-            echo "TIDYDESK_ANDROID_KEYSTORE_PASSWORD=tidydesk-release" >> "$GITHUB_ENV"
-            echo "TIDYDESK_ANDROID_KEY_ALIAS=tidydesk" >> "$GITHUB_ENV"
-            echo "TIDYDESK_ANDROID_KEY_PASSWORD=tidydesk-release" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build signed Android APK
-        shell: bash
-        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${TIDYDESK_ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
+          : "${TIDYDESK_ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+          : "${TIDYDESK_ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD}"
           ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           if [ -n "$ANDROID_SDK_DIR" ] && [ -x "$ANDROID_SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           fi
           chmod +x mobile-android/android/gradlew
           cd mobile-android/android
+          TIDYDESK_ANDROID_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/tidydesk-android-release.XXXXXXXX.p12")"
+          export TIDYDESK_ANDROID_KEYSTORE_PATH
+          trap 'rm -f -- "$TIDYDESK_ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$TIDYDESK_ANDROID_KEYSTORE_PATH"
+          unset ANDROID_KEYSTORE_BASE64
           ./gradlew assembleRelease --no-daemon
 
-      - name: Collect named Android APK artifact
+      - name: Verify the Android release certificate before staging the APK
         shell: bash
         run: |
+          set -euo pipefail
           APP_VERSION=$(node -p "require('./package.json').version")
           rm -rf release-android
           mkdir -p release-android
@@ -198,6 +187,14 @@ jobs:
             echo "[CRITICAL] Expected signed APK not found or empty at $APK_SRC" >&2
             exit 1
           fi
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          SIGNERS="$("$APKSIGNER" verify --print-certs "$APK_SRC")"
+          CERT_SHA256="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$SIGNERS")"
+          if [[ "$CERT_SHA256" != "b8e04232a409aee35df3fe7fe647b7b8845d8cdc24439934fea7d62c00bfd4fd" ]]; then
+            echo "::error::The APK does not have the expected TidyDesk release signing certificate."
+            exit 1
+          fi
+          echo "Verified Android release certificate SHA-256 $CERT_SHA256"
           cp "$APK_SRC" "release-android/TidyDesk-Mobile-v${APP_VERSION}.apk"
 
       - name: Upload Android APK artifact
@@ -303,10 +300,16 @@ jobs:
       - name: Validate all required release artifacts before publishing
         run: node scripts/verify-release-bundle.cjs --verify-publish release-bundle/windows release-bundle/android
 
+      - name: Include upgrade instructions from the current changelog entry
+        run: |
+          awk -v heading="[${RELEASE_TAG#v}]" '/^## / { include = ($2 == heading); next } include' CHANGELOG.md > "$RUNNER_TEMP/tidydesk-release-notes.md"
+          test -s "$RUNNER_TEMP/tidydesk-release-notes.md"
+
       - name: Upload all artifacts to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          body_path: ${{ runner.temp }}/tidydesk-release-notes.md
           generate_release_notes: true
           make_latest: true
           fail_on_unmatched_files: true

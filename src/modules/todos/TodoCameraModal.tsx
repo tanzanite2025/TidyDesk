@@ -3,6 +3,7 @@ import { Camera, RefreshCw, X } from 'lucide-react';
 
 interface TodoCameraModalProps {
   isUploading: boolean;
+  uploadError: string | null;
   onCapture: (fileName: string, bytes: number[]) => Promise<boolean>;
   onClose: () => void;
 }
@@ -12,20 +13,25 @@ interface TodoCameraModalProps {
  */
 export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
   isUploading,
+  uploadError,
   onCapture,
   onClose
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequestIdRef = useRef(0);
   const mountedRef = useRef(true);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(null);
   const [capturedBytes, setCapturedBytes] = useState<number[] | null>(null);
   const [cameraError, setCameraError] = useState<string>('');
+  const [hasSaveFailed, setHasSaveFailed] = useState(false);
   const [isStarting, setIsStarting] = useState(true);
 
   const stopStream = useCallback(() => {
+    // Invalidate pending requests too, including those waiting for camera permission.
+    cameraRequestIdRef.current += 1;
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         track.stop();
@@ -38,15 +44,14 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
   }, []);
 
   const clearPreview = useCallback(() => {
+    setHasSaveFailed(false);
     setCapturedBytes(null);
-    setCapturedPreviewUrl(prev => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
+    setCapturedPreviewUrl(null);
   }, []);
 
   const startCamera = useCallback(async (deviceId?: string) => {
     stopStream();
+    const requestId = cameraRequestIdRef.current;
     setIsStarting(true);
     setCameraError('');
 
@@ -62,6 +67,10 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
         : { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } };
 
       const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
+      if (requestId !== cameraRequestIdRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -71,6 +80,7 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
       }
 
       const enumerated = await navigator.mediaDevices.enumerateDevices();
+      if (requestId !== cameraRequestIdRef.current) return;
       const videoInputs = enumerated.filter(item => item.kind === 'videoinput');
       setDevices(videoInputs);
       const activeTrackDevice = stream.getVideoTracks()[0]?.getSettings().deviceId;
@@ -78,20 +88,23 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
         setSelectedDeviceId(activeTrackDevice);
       }
     } catch (err) {
+      if (requestId !== cameraRequestIdRef.current) return;
       const message = err instanceof Error ? err.message : String(err);
       setCameraError(`无法打开摄像头：${message}。请检查系统隐私设置中的桌面应用相机权限，或改用“截屏 / 选图”。`);
     } finally {
-      setIsStarting(false);
+      if (requestId === cameraRequestIdRef.current) setIsStarting(false);
     }
   }, [stopStream]);
 
   useEffect(() => {
-    if (!capturedPreviewUrl && videoRef.current && streamRef.current) {
+    if (capturedPreviewUrl) return () => URL.revokeObjectURL(capturedPreviewUrl);
+    if (videoRef.current && streamRef.current) {
       videoRef.current.srcObject = streamRef.current;
       void videoRef.current.play().catch(err => {
         console.warn('[TIDYDESK] Camera preview resume warning:', err);
       });
     }
+    return undefined;
   }, [capturedPreviewUrl]);
 
   useEffect(() => {
@@ -100,10 +113,6 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
     return () => {
       mountedRef.current = false;
       stopStream();
-      setCapturedPreviewUrl(prev => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
     };
   }, [startCamera, stopStream]);
 
@@ -140,14 +149,16 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
   };
 
   const handleConfirmUpload = async () => {
-    if (!capturedBytes) return;
+    if (!capturedBytes || isUploading) return;
+    setHasSaveFailed(false);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const ok = await onCapture(`camera-${stamp}.png`, capturedBytes);
-    if (ok) {
-      stopStream();
-      clearPreview();
-      onClose();
+    if (!mountedRef.current) return;
+    if (!ok) {
+      setHasSaveFailed(true);
+      return;
     }
+    handleClose();
   };
 
   const handleClose = useCallback(() => {
@@ -254,6 +265,11 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
               )}
             </div>
           )}
+          {hasSaveFailed && (
+            <div role="alert" className="mt-3 break-words rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
+              {uploadError || '照片未保存，请重试。'}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3">
@@ -281,7 +297,7 @@ export const TodoCameraModal: React.FC<TodoCameraModalProps> = ({
                 onClick={() => void handleConfirmUpload()}
                 className="rounded-lg bg-sky-600 px-4 py-1.5 text-[12px] font-bold text-white hover:bg-sky-500 disabled:opacity-50"
               >
-                {isUploading ? '正在保存...' : '保存到卡片'}
+                {isUploading ? '正在保存...' : hasSaveFailed ? '重试保存' : '保存到卡片'}
               </button>
             </>
           ) : (
