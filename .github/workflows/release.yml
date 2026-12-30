@@ -187,9 +187,14 @@ jobs:
             echo "[CRITICAL] Expected signed APK not found or empty at $APK_SRC" >&2
             exit 1
           fi
-          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          ANDROID_SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="$ANDROID_SDK_DIR/build-tools/35.0.0/apksigner"
+          if [[ ! -x "$APKSIGNER" ]]; then
+            "$ANDROID_SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
           SIGNERS="$("$APKSIGNER" verify --print-certs "$APK_SRC")"
-          CERT_SHA256="$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$SIGNERS")"
+          printf '%s\n' "$SIGNERS" | awk '/certificate SHA-256 digest:/'
+          CERT_SHA256="$(awk '/^Signer .*certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$SIGNERS")"
           if [[ "$CERT_SHA256" != "b8e04232a409aee35df3fe7fe647b7b8845d8cdc24439934fea7d62c00bfd4fd" ]]; then
             echo "::error::The APK does not have the expected TidyDesk release signing certificate."
             exit 1
