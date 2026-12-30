@@ -117,11 +117,8 @@ export const SnipToolbar: React.FC<SnipToolbarProps> = ({
       data-testid="snip-floating-toolbar"
       className="fixed z-30 flex w-max select-none flex-col gap-1.5 whitespace-nowrap"
       style={{ left: x, top: y, maxWidth: viewportSize.width - 2 * SNIP_OVERLAY_EDGE_MARGIN }}
-      onMouseDown={e => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-      onDoubleClick={e => e.stopPropagation()}
+      // Changing a color or font size should leave the caret in the editor.
+      onMouseDown={event => event.preventDefault()}
     >
       {/* 主操作条：标注工具 + 撤销重做 + 输出动作 */}
       <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/15 bg-slate-950/92 px-2 py-1.5 shadow-2xl backdrop-blur-md">

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { renderAnnotationsLayer } from './annotations/renderer';
 import { canRedo, canUndo } from './annotations/history';
 import { SnipMagnifier } from './components/SnipMagnifier';
@@ -7,6 +7,7 @@ import { SnipToolbar } from './components/SnipToolbar';
 import { useSnipSession } from './selection/useSnipSession';
 import {
   logicalRectToPhysical,
+  pointInRect,
   SNIP_OVERLAY_EDGE_MARGIN,
   SNIP_SIZE_BADGE_CLEARANCE,
   type ResizeHandle
@@ -46,7 +47,7 @@ export const SnipOverlayApp: React.FC = () => {
     defaultConfirmAction,
     isDraggingSelection,
     isCapturing,
-    setTextDraft,
+    changeTextDraft,
     commitTextDraft,
     cancelTextDraft,
     selectTool,
@@ -56,25 +57,9 @@ export const SnipOverlayApp: React.FC = () => {
     clearAnnotations,
     cancelSnip,
     completeSelection,
-    handleRootMouseDown,
-    beginResizeHandle
+    pointerEvents,
+    viewportSize
   } = useSnipSession();
-
-  const [viewportSize, setViewportSize] = useState(() => ({
-    width: Math.max(1, window.innerWidth),
-    height: Math.max(1, window.innerHeight)
-  }));
-
-  useEffect(() => {
-    const syncViewport = () => {
-      setViewportSize({
-        width: Math.max(1, window.innerWidth),
-        height: Math.max(1, window.innerHeight)
-      });
-    };
-    window.addEventListener('resize', syncViewport);
-    return () => window.removeEventListener('resize', syncViewport);
-  }, []);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -119,7 +104,7 @@ export const SnipOverlayApp: React.FC = () => {
 
     renderAnnotationsLayer(ctx, renderedOps, {
       backdropImage: backdropElement,
-      selectedId: phase === 'editing_text' ? null : selectedOpId,
+      selectedId: selectedOpId,
       scratchCanvas: scratchCanvasRef.current,
       mosaicCache: mosaicCacheRef.current,
       transform: {
@@ -131,7 +116,7 @@ export const SnipOverlayApp: React.FC = () => {
         backdropScaleY
       }
     });
-  }, [backdropElement, monitorMeta?.scaleFactor, phase, renderedOps, selectedOpId, viewportSize]);
+  }, [backdropElement, monitorMeta?.scaleFactor, renderedOps, selectedOpId, viewportSize]);
 
   const physicalSize = useMemo(() => {
     if (!selection) return null;
@@ -173,15 +158,6 @@ export const SnipOverlayApp: React.FC = () => {
         backgroundImage: bgImage ? `url(${bgImage})` : 'none',
         backgroundSize: '100% 100%',
         backgroundRepeat: 'no-repeat'
-      }}
-      onMouseDown={event => {
-        handleRootMouseDown({ x: event.clientX, y: event.clientY }, event.button);
-      }}
-      onContextMenu={event => {
-        event.preventDefault();
-        if (!isCapturing) {
-          cancelSnip();
-        }
       }}
     >
       {/* 实时矢量/马赛克标注合成预览层 */}
@@ -228,6 +204,46 @@ export const SnipOverlayApp: React.FC = () => {
         </>
       )}
 
+      <div
+        className="absolute inset-0 z-20 touch-none"
+        {...pointerEvents}
+        onDoubleClick={event => {
+          if (activeTool === 'select' && selection && pointInRect({ x: event.clientX, y: event.clientY }, selection)) {
+            completeSelection(defaultConfirmAction);
+          }
+        }}
+        onContextMenu={event => {
+          event.preventDefault();
+          if (!isCapturing) cancelSnip();
+        }}
+      >
+        {selection && (
+          <div
+            data-testid="snip-selection-box"
+            className={`absolute z-20 border-2 border-sky-400 shadow-[0_0_0_1px_rgba(255,255,255,0.45)] ${selectionCursorClass}`}
+            style={{
+              left: selection.x,
+              top: selection.y,
+              width: selection.width,
+              height: selection.height
+            }}
+          >
+            {/* 8 方位拉伸锚点：拖拽标注工具激活期间亦保留可见，但只在非绘图拖拽时允许触发调整 */}
+            {!isDraggingSelection &&
+              !isCapturing &&
+              HANDLE_DEFINITIONS.map(({ handle, cursor, style: handleStyle }) => (
+                <div
+                  key={handle}
+                  data-testid={`snip-handle-${handle}`}
+                  className="absolute z-30 h-2.5 w-2.5 rounded-full border-[1.5px] border-white bg-sky-500 shadow"
+                  style={{ ...handleStyle, cursor }}
+                  data-resize-handle={handle}
+                />
+              ))}
+          </div>
+        )}
+      </div>
+
       {selection && (
         <>
           {/* 四象限遮罩置于 live canvas 之上、边框之下，让选区外溢标注自动变暗 */}
@@ -255,40 +271,6 @@ export const SnipOverlayApp: React.FC = () => {
               left: selection.x + selection.width
             }}
           />
-
-          <div
-            data-testid="snip-selection-box"
-            className={`absolute z-20 border-2 border-sky-400 shadow-[0_0_0_1px_rgba(255,255,255,0.45)] ${selectionCursorClass}`}
-            style={{
-              left: selection.x,
-              top: selection.y,
-              width: selection.width,
-              height: selection.height
-            }}
-            onDoubleClick={() => {
-              if (activeTool === 'select' && !isCapturing) {
-                void completeSelection(defaultConfirmAction);
-              }
-            }}
-          >
-            {/* 8 方位拉伸锚点：拖拽标注工具激活期间亦保留可见，但只在非绘图拖拽时允许触发调整 */}
-            {!isDraggingSelection &&
-              !isCapturing &&
-              HANDLE_DEFINITIONS.map(({ handle, cursor, style: handleStyle }) => (
-                <div
-                  key={handle}
-                  data-testid={`snip-handle-${handle}`}
-                  className="absolute z-30 h-2.5 w-2.5 rounded-full border-[1.5px] border-white bg-sky-500 shadow"
-                  style={{ ...handleStyle, cursor }}
-                  onMouseDown={event => {
-                    event.stopPropagation();
-                    if (event.button === 0) {
-                      beginResizeHandle(handle, { x: event.clientX, y: event.clientY });
-                    }
-                  }}
-                />
-              ))}
-          </div>
 
           <div
             data-testid="snip-selection-size"
@@ -320,21 +302,20 @@ export const SnipOverlayApp: React.FC = () => {
               onUndo={undo}
               onRedo={redo}
               onClearAnnotations={clearAnnotations}
-              onAction={action => void completeSelection(action)}
+              onAction={completeSelection}
               onCancel={cancelSnip}
             />
           )}
         </>
       )}
 
-      {phase === 'editing_text' && textDraft && (
+      {textDraft && (
         <SnipTextEditor
+          key={textDraft.id}
           draft={textDraft}
           color={style.color}
           fontSize={style.fontSize}
-          onChange={value =>
-            setTextDraft(prev => (prev ? { ...prev, value } : prev))
-          }
+          onChange={changeTextDraft}
           onCommit={commitTextDraft}
           onCancel={cancelTextDraft}
         />

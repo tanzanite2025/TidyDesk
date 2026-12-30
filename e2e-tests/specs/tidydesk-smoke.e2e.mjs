@@ -202,4 +202,30 @@ describe('TidyDesk multi-window smoke', () => {
       'Timed out waiting for the snip overlay to close cleanly',
     );
   });
+
+  it('focuses new text annotations on the first click, including after clearing an open draft', async () => {
+    await runTestBridge('startScreenshot');
+    await switchToWindowByUrlFragment('mode=snip');
+    await expect($('[data-testid="snip-overlay-root"]')).toBeDisplayed();
+    await browser.keys(['Control', 'a']);
+    await $('button[title="文字标注"]').click();
+    await $('[data-testid="snip-selection-box"]').click();
+
+    const editor = $('[data-testid="snip-text-editor"]');
+    await expect(editor).toBeFocused();
+    await browser.keys('abc');
+    await expect(editor).toHaveValue('abc');
+    await browser.keys(['Control', 'Enter']);
+    await expect(editor).not.toExist();
+    await expect($('button[title="撤销 (Ctrl+Z)"]')).toBeEnabled();
+
+    await $('[data-testid="snip-selection-box"]').click();
+    await expect($('[data-testid="snip-text-editor"]')).toBeFocused();
+    await $('button[title="清空全部标注"]').click();
+    await expect($('[data-testid="snip-text-editor"]')).not.toExist();
+    await $('[data-testid="snip-selection-box"]').click();
+    await browser.keys('xyz');
+    await expect($('[data-testid="snip-text-editor"]')).toHaveValue('xyz');
+    await runTestBridge('cancelSnip');
+  });
 });
